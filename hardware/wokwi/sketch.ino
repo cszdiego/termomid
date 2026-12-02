@@ -30,6 +30,7 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <math.h>
+#include <time.h>
 
 // ---------------- Configuración ----------------
 const char* WIFI_RED      = "Wokwi-GUEST";   // red WiFi del simulador (sin contraseña)
@@ -215,7 +216,9 @@ void enviar(float t, float hr, float g, float ic) {
 
   WiFiClientSecure cliente;
   cliente.setCACert(RAICES);          // verifica que de verdad es nuestro servidor
+  cliente.setHandshakeTimeout(30);    // el chip simulado es más lento que uno real (segundos)
   HTTPClient http;
+  http.setConnectTimeout(20000);      // conexión + negociación TLS
   http.setTimeout(20000);             // Render puede tardar si estaba dormido
   http.begin(cliente, URL_API);
   http.addHeader("Content-Type", "application/json");
@@ -227,6 +230,11 @@ void enviar(float t, float hr, float g, float ic) {
            ID_SENSOR, t, hr, g, ic);
   int codigo = http.POST(cuerpo);
   String respuesta = codigo > 0 ? http.getString() : "";
+  if (codigo < 0) {                   // diagnóstico: por qué falló la conexión segura
+    char error[120];
+    cliente.lastError(error, sizeof(error));
+    Serial.printf("   error HTTPS: %s | TLS: %s\n", http.errorToString(codigo).c_str(), error);
+  }
   http.end();
 
   if (codigo == 201) estadoNube = respuesta.indexOf("\"sospechosa\":true") >= 0 ? "201 SOSPECHOSA" : "201 OK";
@@ -271,6 +279,13 @@ void setup() {
   WiFi.begin(WIFI_RED, "", 6);
   for (int i = 0; i < 40 && WiFi.status() != WL_CONNECTED; i++) { delay(250); Serial.print("."); }
   Serial.println(WiFi.status() == WL_CONNECTED ? "\nWiFi conectado" : "\nSin WiFi (modo local)");
+
+  // Hora real por NTP: sin ella el ESP32 cree que es 1970 y no puede validar
+  // las fechas de vigencia del certificado del servidor.
+  configTime(0, 0, "pool.ntp.org", "time.google.com");
+  Serial.print("Sincronizando hora (NTP)");
+  for (int i = 0; i < 40 && time(nullptr) < 1700000000; i++) { delay(250); Serial.print("."); }
+  Serial.println(time(nullptr) >= 1700000000 ? " listo" : " sin hora (el TLS podría fallar)");
 }
 
 void loop() {
