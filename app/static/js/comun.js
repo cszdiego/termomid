@@ -121,3 +121,11 @@ async function api(ruta, opciones = {}) {
   }
   return datos;
 }
+
+/* ---------- App instalable (PWA) ----------
+   Registra el service worker para poder "instalar" TermoMID en el celular. */
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => { /* sin PWA: la página funciona igual */ });
+  });
+}

@@ -89,3 +89,51 @@ def kpis(db: Session, colonias: list[dict] | None = None) -> dict:
         "alertas_pendientes": db.scalar(select(func.count()).select_from(Alerta).where(
             Alerta.estado.in_(("PROPUESTA", "SEGUNDA_FIRMA")))),
     }
+
+
+def kpis_negocio(db: Session) -> dict:
+    """Indicadores de NEGOCIO calculados con los datos que el sistema ya captura.
+    Son los que sostienen la propuesta de servitización (pago por servicio con niveles de servicio)."""
+    from app.modelos import (EjecucionPlaybook, Lectura, OrdenTrabajo, ReporteCiudadano)
+
+    emitidas = db.scalars(select(Alerta).where(Alerta.emitida_en.is_not(None))).all()
+    total_alertas = db.scalar(select(func.count()).select_from(Alerta))
+    tiempos = [(a.emitida_en - a.actualizada).total_seconds() for a in emitidas if a.emitida_en >= a.actualizada]
+    seg_promedio = sum(tiempos) / len(tiempos) if tiempos else None
+
+    ordenes = db.scalars(select(OrdenTrabajo)).all()
+    cerradas = [o for o in ordenes if o.cerrada_en]
+    cierre_min = (sum((o.cerrada_en - o.creada).total_seconds() for o in cerradas) / len(cerradas) / 60) if cerradas else None
+
+    sensores_total = db.scalar(select(func.count()).select_from(Sensor))
+    activos = db.scalar(select(func.count()).select_from(Sensor).where(
+        Sensor.estado == "ACTIVO", Sensor.ultima_lectura >= ahora() - timedelta(seconds=30)))
+    playbooks = db.scalars(select(EjecucionPlaybook)).all()
+
+    return {
+        "respuesta": {
+            "alertas_propuestas": total_alertas,
+            "alertas_emitidas": len(emitidas),
+            "minutos_reales_aprobacion": round(seg_promedio / 60, 1) if seg_promedio is not None else None,
+            "horas_simuladas_aprobacion": round(seg_promedio * 24 / config.DIA_SEGUNDOS, 1) if seg_promedio is not None else None,
+            "anticipacion_pronostico_h": 72,
+        },
+        "alcance": {
+            "avisos_sms": sum(a.avisos_sms for a in emitidas),
+            "avisos_whatsapp": sum(a.avisos_whatsapp for a in emitidas),
+            "llamadas_padron": sum(a.personas_a_llamar for a in emitidas),
+            "reportes_ciudadanos": db.scalar(select(func.count()).select_from(ReporteCiudadano)),
+        },
+        "operacion": {
+            "sensores_activos": activos, "sensores_total": sensores_total,
+            "disponibilidad_red_pct": round(100 * activos / sensores_total, 1) if sensores_total else None,
+            "lecturas_procesadas_6h": db.scalar(select(func.count()).select_from(Lectura)),
+            "ordenes_total": len(ordenes), "ordenes_cerradas": len(cerradas),
+            "minutos_cierre_orden": round(cierre_min, 1) if cierre_min is not None else None,
+        },
+        "seguridad": {
+            "incidentes_contenidos": sum(1 for p in playbooks if p.estado == "COMPLETADO"),
+            "playbooks_ejecutados": len(playbooks),
+            "mttr_ms": round(sum(p.duracion_ms for p in playbooks) / len(playbooks), 1) if playbooks else None,
+        },
+    }

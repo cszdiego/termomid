@@ -112,6 +112,7 @@ function cambiarPestana(nombre) {
   document.querySelectorAll(".seccion").forEach((s) => s.classList.toggle("oculto", s.id !== "pestana-" + nombre));
   if (nombre === "mapa" && mapa) setTimeout(() => mapa.invalidateSize(), 50);
   if (nombre === "seguridad") actualizarSeguridad(true);
+  if (nombre === "negocio") actualizarNegocio();
   if (estado.datos) dibujarTodo();
 }
 
@@ -127,6 +128,7 @@ async function actualizar() {
     dibujarTodo();
     actualizarGrafica();
     actualizarErp();
+    if (estado.pestana === "negocio") actualizarNegocio();
     if (estado.usuario.rol === "supervisor") actualizarSeguridad(false);
   } catch (e) {
     if (e.status === 401) { borrar("sessionStorage", "termomid_token"); location.reload(); return; }
@@ -721,6 +723,43 @@ async function exportarCsv() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast("Exportación lista", "termomid_ordenes.csv (para cargar en el ERP)", "");
   } catch (e) { toast("No se pudo exportar", e.message, "ROJO"); }
+}
+
+/* =====================================================================
+   8c. KPIs DE NEGOCIO (respuesta, alcance, operación y seguridad)
+   ===================================================================== */
+async function actualizarNegocio() {
+  try { dibujarNegocio(await api("/api/kpis-negocio")); } catch (e) { /* se reintenta */ }
+}
+
+function dibujarNegocio(k) {
+  const v = (x, sufijo = "") => (x === null || x === undefined ? "—" : num(x) + sufijo);
+  const grupos = [
+    ["Respuesta", [
+      ["Alertas propuestas por el modelo", v(k.respuesta.alertas_propuestas)],
+      ["Alertas emitidas a la población", v(k.respuesta.alertas_emitidas)],
+      ["Tiempo de aprobación (propuesta → emisión)", v(k.respuesta.minutos_reales_aprobacion, " min"),
+       k.respuesta.horas_simuladas_aprobacion !== null ? `≈ ${k.respuesta.horas_simuladas_aprobacion} h simuladas` : ""],
+      ["Anticipación del pronóstico", v(k.respuesta.anticipacion_pronostico_h, " h"), "vs. estadística semanal actual"]]],
+    ["Alcance", [
+      ["Avisos SMS (simulados)", v(k.alcance.avisos_sms)],
+      ["Avisos WhatsApp (simulados)", v(k.alcance.avisos_whatsapp)],
+      ["Llamadas al padrón de personas mayores", v(k.alcance.llamadas_padron)],
+      ["Reportes ciudadanos recibidos", v(k.alcance.reportes_ciudadanos)]]],
+    ["Operación", [
+      ["Disponibilidad de la red de sensores", v(k.operacion.disponibilidad_red_pct, " %"), `${k.operacion.sensores_activos} de ${k.operacion.sensores_total} activos`],
+      ["Lecturas procesadas (últimas 6 h)", v(k.operacion.lecturas_procesadas_6h)],
+      ["Órdenes de trabajo cerradas", `${num(k.operacion.ordenes_cerradas)} / ${num(k.operacion.ordenes_total)}`],
+      ["Tiempo medio de cierre de una orden", v(k.operacion.minutos_cierre_orden, " min")]]],
+    ["Seguridad (SOC)", [
+      ["Incidentes contenidos automáticamente", v(k.seguridad.incidentes_contenidos)],
+      ["Playbooks SOAR ejecutados", v(k.seguridad.playbooks_ejecutados)],
+      ["MTTR (tiempo medio de respuesta)", v(k.seguridad.mttr_ms, " ms"), "detección → contención verificada"]]],
+  ];
+  $("kpis-negocio").innerHTML = grupos.map(([titulo, filas]) => `
+    <div class="grupo-negocio"><h3>${esc(titulo)}</h3>${filas.map(([nombre, valor, nota]) => `
+      <div class="fila-negocio"><span>${esc(nombre)}${nota ? `<small>${esc(nota)}</small>` : ""}</span><b class="num">${esc(valor)}</b></div>`).join("")}
+    </div>`).join("");
 }
 
 /* =====================================================================

@@ -240,3 +240,11 @@ td .nivel { margin-left: .15rem; }
 .ot-ABIERTA { background: var(--naranja-fondo); color: var(--naranja-texto); }
 .ot-EN_PROCESO { background: var(--marca-claro); color: var(--marca); }
 .ot-CERRADA { background: var(--verde-fondo); color: var(--verde-texto); }
+.kpis-negocio { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: .9rem; }
+.grupo-negocio { border: 1px solid var(--borde); border-top: 4px solid var(--marca); border-radius: 10px; padding: .7rem .85rem; }
+.grupo-negocio h3 { font-size: .9rem; margin-bottom: .4rem; color: var(--marca); }
+.fila-negocio { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; padding: .4rem 0; border-bottom: 1px solid #eef0f1; font-size: .84rem; }
+.fila-negocio:last-child { border-bottom: 0; }
+.fila-negocio small { display: block; color: var(--suave); font-size: .72rem; }
+.fila-negocio b { font-size: 1.1rem; white-space: nowrap; }
+@media (max-width: 1600px) { .pastilla-simulado { display: none; } }

@@ -93,6 +93,13 @@ def icono():
     return FileResponse(ESTATICOS / "favicon.svg", media_type="image/svg+xml")
 
 
+@app.get("/sw.js", include_in_schema=False)
+def service_worker():
+    """El service worker se sirve desde la raíz para que controle /centro y /ciudadano (PWA)."""
+    return FileResponse(ESTATICOS / "sw.js", media_type="application/javascript",
+                        headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/centro", include_in_schema=False)
 def centro_de_mando():
     """Centro de mando de Protección Civil (pide iniciar sesión)."""

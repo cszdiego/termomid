@@ -6,6 +6,9 @@
   <title>TermoMID · Centro de mando</title>
   <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/static/centro.webmanifest">
+  <link rel="apple-touch-icon" href="/static/iconos/icono-192.png">
+  <meta name="theme-color" content="#134f5c">
   <link rel="stylesheet" href="/static/css/estilos.css">
   <link rel="stylesheet" href="/static/css/centro.css">
 </head>
@@ -42,9 +45,10 @@
     <nav class="pestanas" aria-label="Secciones">
       <button class="pestana activa" data-pestana="mapa">Mapa de riesgo</button>
       <button class="pestana" data-pestana="alertas">Alertas <span id="cuenta-alertas" class="cuenta oculto"></span></button>
-      <button class="pestana" data-pestana="erp">Operaciones (ERP) <span id="cuenta-erp" class="cuenta oculto"></span></button>
+      <button class="pestana" data-pestana="erp">ERP <span id="cuenta-erp" class="cuenta oculto"></span></button>
+      <button class="pestana" data-pestana="negocio">KPIs</button>
       <button class="pestana" data-pestana="refugios">Refugios</button>
-      <button class="pestana" data-pestana="sensores">Red de sensores</button>
+      <button class="pestana" data-pestana="sensores">Sensores</button>
       <button class="pestana" data-pestana="seguridad">Seguridad <span id="cuenta-seguridad" class="cuenta oculto"></span></button>
     </nav>
     <div class="usuario-zona">
@@ -169,6 +173,14 @@
             <tbody id="tabla-erp"></tbody>
           </table>
         </div>
+      </div>
+    </section>
+
+    <!-- ============ PESTAÑA: KPIs DE NEGOCIO ============ -->
+    <section id="pestana-negocio" class="seccion oculto">
+      <div class="tarjeta">
+        <div class="tarjeta-titulo"><h2>KPIs de negocio</h2><span class="suave">calculados en vivo con los datos que captura el sistema · base de los niveles de servicio (SLA) de la propuesta de servitización</span></div>
+        <div id="kpis-negocio" class="kpis-negocio"></div>
       </div>
     </section>
 

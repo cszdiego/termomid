@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app import alertas as flujo
 from app import config, erp
 from app.calculos import distancia_km, peligro
-from app.consultas import kpis, resumen_colonias
+from app.consultas import kpis, kpis_negocio, resumen_colonias
 from app.database import ahora, iso, obtener_db
 from app.mensajes import TIPOS_REPORTE, mensaje_alerta
 from app.modelos import (Alerta, Colonia, EstadoColonia, OrdenTrabajo, Refugio, ReporteCiudadano, Sensor,
@@ -157,6 +157,12 @@ def tablero(db: Session = Depends(obtener_db), usuario: dict = Depends(usuario_a
             OrdenTrabajo.estado != "CERRADA"))},
         "servidor": {"hora": iso(ahora()), "zona_horaria": config.ZONA_HORARIA},
     }
+
+
+@router.get("/kpis-negocio")
+def obtener_kpis_negocio(db: Session = Depends(obtener_db), _u: dict = Depends(usuario_actual)):
+    """KPIs de negocio (respuesta, alcance, operación y seguridad) para la propuesta de servitización."""
+    return kpis_negocio(db)
 
 
 @router.get("/kpis")

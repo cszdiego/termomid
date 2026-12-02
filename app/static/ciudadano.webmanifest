@@ -1,0 +1,15 @@
+{
+  "name": "TermoMID · Mi colonia",
+  "short_name": "TermoMID",
+  "description": "Riesgo por calor en tu colonia, en español y maya (datos simulados).",
+  "start_url": "/ciudadano",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#134f5c",
+  "lang": "es-MX",
+  "icons": [
+    { "src": "/static/iconos/icono-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/iconos/icono-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
