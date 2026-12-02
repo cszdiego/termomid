@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import config
+from app import config, erp
 from app.alertas import refugio_mas_cercano
 from app.calculos import distancia_km
 from app.consultas import ultimos_estados
@@ -141,6 +141,12 @@ def reportar(datos: ReporteEntrada, request: Request, db: Session = Depends(obte
                          severidad="BAJA")
         raise HTTPException(429, "Demasiados reportes seguidos. Si es una emergencia, llama al 911.")
     _reportes_por_ip[ip] = recientes + [ahora_s]
-    db.add(ReporteCiudadano(colonia_id=datos.colonia_id, tipo=datos.tipo))
+    reporte = ReporteCiudadano(colonia_id=datos.colonia_id, tipo=datos.tipo)
+    db.add(reporte)
+    db.flush()
+    # Integración ERP: cada reporte se convierte en una orden de trabajo para la brigada
+    erp.crear_orden(db, tipo="REPORTE_CIUDADANO", origen=f"reporte #{reporte.id}",
+                    prioridad="ALTA" if datos.tipo in ("SINTOMAS", "PERSONA_SOLA") else "MEDIA",
+                    colonia_id=datos.colonia_id, descripcion=f"Reporte anónimo: {TIPOS_REPORTE[datos.tipo]}.")
     db.commit()
     return {"recibido": True, "mensaje": "Gracias. Protección Civil revisará tu reporte. Si es una emergencia, llama al 911."}

@@ -27,7 +27,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import config
+from app import config, erp
 from app.calculos import ORDEN_NIVEL, distancia_km
 from app.database import ahora
 from app.modelos import Alerta, Aprobacion, Colonia, Refugio
@@ -150,6 +150,19 @@ def emitir(db: Session, alerta: Alerta, usuario: dict) -> Alerta:
     alerta.estado = "EMITIDA"
     alerta.emitida_en = ahora()
     alerta.emitida_por = usuario["usuario"]
+
+    # Integración ERP: la emisión genera una orden de trabajo para la brigada de campo
+    if ORDEN_NIVEL[alerta.nivel] >= ORDEN_NIVEL["NARANJA"]:
+        refugio = db.get(Refugio, alerta.refugio_id) if alerta.refugio_id else None
+        tarea = (f"Alerta {alerta.nivel} en {colonia.nombre}: abrir y atender "
+                 f"{refugio.nombre if refugio else 'refugio más cercano'}, llamar a "
+                 f"{alerta.personas_a_llamar} personas del padrón y perifoneo.")
+        prioridad = "ALTA"
+    else:
+        tarea = f"Alerta AMARILLO en {colonia.nombre}: brigada de hidratación y perifoneo preventivo."
+        prioridad = "MEDIA"
+    erp.crear_orden(db, tipo="RESPUESTA_ALERTA", origen=f"alerta #{alerta.id}", prioridad=prioridad,
+                    colonia_id=colonia.id, descripcion=tarea)
     db.commit()
     return alerta
 

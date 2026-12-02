@@ -5,16 +5,16 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import alertas as flujo
-from app import config
+from app import config, erp
 from app.calculos import distancia_km, peligro
 from app.consultas import kpis, resumen_colonias
 from app.database import ahora, iso, obtener_db
 from app.mensajes import TIPOS_REPORTE, mensaje_alerta
-from app.modelos import Alerta, Colonia, EstadoColonia, Refugio, ReporteCiudadano, Sensor
+from app.modelos import Alerta, Colonia, EstadoColonia, OrdenTrabajo, Refugio, ReporteCiudadano, Sensor
 from app.pronostico import curva_colonia
 from app.seguridad import (crear_token, ip_bloqueada, obtener_ip, registrar_evento,
                            usuario_actual, verificar_credenciales)
@@ -138,6 +138,8 @@ def tablero(db: Session = Depends(obtener_db), usuario: dict = Depends(usuario_a
         "reportes": [{"id": r.id, "fecha": iso(r.fecha), "colonia_id": r.colonia_id,
                       "colonia": nombres.get(r.colonia_id), "tipo": r.tipo,
                       "descripcion": TIPOS_REPORTE.get(r.tipo, r.tipo)} for r in reportes],
+        "erp": {"abiertas": db.scalar(select(func.count()).select_from(OrdenTrabajo).where(
+            OrdenTrabajo.estado != "CERRADA"))},
         "servidor": {"hora": iso(ahora()), "zona_horaria": config.ZONA_HORARIA},
     }
 
@@ -204,11 +206,12 @@ def abrir_refugio(refugio_id: int, db: Session = Depends(obtener_db), _u: dict =
 
 
 @router.post("/reportes/{reporte_id}/atender")
-def atender_reporte(reporte_id: int, db: Session = Depends(obtener_db), _u: dict = Depends(usuario_actual)):
+def atender_reporte(reporte_id: int, db: Session = Depends(obtener_db), usuario: dict = Depends(usuario_actual)):
     reporte = db.get(ReporteCiudadano, reporte_id)
     if reporte is None:
         raise HTTPException(404, "Reporte no encontrado")
     reporte.atendido = True
+    erp.cerrar_por_origen(db, f"reporte #{reporte.id}", usuario["usuario"])  # cierra su orden de trabajo
     db.commit()
     return {"id": reporte.id, "atendido": True}
 

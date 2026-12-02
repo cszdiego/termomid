@@ -92,6 +92,7 @@ function mostrarAplicacion(usuario) {
     }));
   ["capa-sensores", "capa-refugios", "capa-nombres"].forEach((id) => $(id).addEventListener("change", aplicarCapas));
   document.addEventListener("click", manejarClic);
+  $("btn-exportar").addEventListener("click", exportarCsv);
 
   iniciarMapa();
   iniciarGrafica();
@@ -121,6 +122,7 @@ async function actualizar() {
     detectarNovedades();
     dibujarTodo();
     actualizarGrafica();
+    actualizarErp();
     if (estado.usuario.rol === "supervisor") actualizarSeguridad(false);
   } catch (e) {
     if (e.status === 401) { salir(); return; }
@@ -196,6 +198,9 @@ function dibujarKpis() {
   const cuenta = $("cuenta-alertas");
   cuenta.textContent = k.alertas_pendientes;
   cuenta.classList.toggle("oculto", !k.alertas_pendientes);
+  const cuentaErp = $("cuenta-erp");
+  cuentaErp.textContent = estado.datos.erp.abiertas;
+  cuentaErp.classList.toggle("oculto", !estado.datos.erp.abiertas);
 }
 
 /* =====================================================================
@@ -671,6 +676,50 @@ function dibujarDetalleAlerta() {
 }
 
 /* =====================================================================
+   8b. OPERACIONES (ERP): órdenes de trabajo para las cuadrillas
+   ===================================================================== */
+const TEXTO_TIPO_OT = {
+  RESPUESTA_ALERTA: "Respuesta a alerta", MANTENIMIENTO_SENSOR: "Mantenimiento de sensor",
+  INCIDENTE_SEGURIDAD: "Incidente de seguridad", REPORTE_CIUDADANO: "Reporte ciudadano",
+};
+const BOTON_OT = { ABIERTA: "Iniciar", EN_PROCESO: "Cerrar" };
+
+async function actualizarErp() {
+  try { dibujarErp(await api("/api/erp/ordenes")); } catch (e) { /* se reintenta */ }
+}
+
+function dibujarErp(ordenes) {
+  const cuenta = (e) => ordenes.filter((o) => o.estado === e).length;
+  $("resumen-erp").innerHTML = `<span class="etiqueta ot-ABIERTA">${cuenta("ABIERTA")} abiertas</span>
+    <span class="etiqueta ot-EN_PROCESO">${cuenta("EN_PROCESO")} en proceso</span>
+    <span class="etiqueta ot-CERRADA">${cuenta("CERRADA")} cerradas</span>`;
+  $("tabla-erp").innerHTML = ordenes.length ? ordenes.map((o) => `
+    <tr><td class="codigo"><b>${esc(o.folio)}</b></td><td>${esc(TEXTO_TIPO_OT[o.tipo] || o.tipo)}</td>
+      <td><span class="etiqueta prio-${esc(o.prioridad)}">${esc(o.prioridad)}</span></td>
+      <td><span class="etiqueta ot-${esc(o.estado)}">${esc(o.estado.replace("_", " "))}</span></td>
+      <td>${esc(o.colonia || "—")}</td><td>${esc(o.cuadrilla)}</td>
+      <td class="envolver">${esc(o.descripcion)}</td><td class="codigo">${esc(o.origen)}</td>
+      <td class="num">${esc(horaCorta(o.creada))}</td>
+      <td>${BOTON_OT[o.estado] ? `<button class="btn" data-accion="avanzar-ot" data-id="${o.id}">${BOTON_OT[o.estado]}</button>`
+           : `<span class="suave chico">${esc(o.responsable || "")}</span>`}</td></tr>`).join("")
+    : '<tr><td colspan="10" class="vacio">Sin órdenes de trabajo. Se crean al emitir alertas, con los playbooks SOAR y con reportes ciudadanos.</td></tr>';
+}
+
+/** Descarga el CSV con el token de sesión (un enlace normal no puede mandar el encabezado Authorization). */
+async function exportarCsv() {
+  try {
+    const r = await fetch("/api/erp/exportar.csv", { headers: { Authorization: "Bearer " + leer("sessionStorage", "termomid_token") } });
+    if (!r.ok) throw new Error("Error " + r.status);
+    const url = URL.createObjectURL(await r.blob());
+    const a = document.createElement("a");
+    a.href = url; a.download = "termomid_ordenes.csv";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast("Exportación lista", "termomid_ordenes.csv (para cargar en el ERP)", "");
+  } catch (e) { toast("No se pudo exportar", e.message, "ROJO"); }
+}
+
+/* =====================================================================
    9. REFUGIOS Y SENSORES
    ===================================================================== */
 function dibujarRefugios() {
@@ -715,10 +764,28 @@ async function actualizarSeguridad(alAbrir) {
     return;
   }
   try {
-    const [eventos, siem] = await Promise.all([api("/api/seguridad/eventos?limite=60"), api("/api/seguridad/siem")]);
+    const [eventos, siem, soar] = await Promise.all([api("/api/seguridad/eventos?limite=60"), api("/api/seguridad/siem"),
+                                                     api("/api/soar/ejecuciones?limite=6")]);
+    dibujarSoar(soar);
     if (!estado.reglas) estado.reglas = await api("/api/seguridad/reglas");
     dibujarSeguridad(eventos, siem);
   } catch (e) { /* se reintenta */ }
+}
+
+/* =====================================================================
+   10b. PLAYBOOKS SOAR: cada ejecución con sus pasos, resultado y milisegundos
+   ===================================================================== */
+function dibujarSoar(ejecuciones) {
+  $("lista-soar").innerHTML = ejecuciones.length ? ejecuciones.map((e) => `
+    <div class="playbook ${esc(e.estado)}">
+      <div class="cab"><span class="etiqueta etiqueta-marca">${esc(e.playbook)}</span><b>${esc(e.nombre)}</b>
+        <span class="etiqueta ${e.estado === "COMPLETADO" ? "etiqueta-verde" : "etiqueta-rojo"}">${esc(e.estado)}</span>
+        <span class="derecha">${esc(hora(e.inicio))} · ${esc(e.duracion_ms)} ms · objetivo <span class="codigo">${esc(e.objetivo)}</span></span></div>
+      <ol class="pasos-pb">${e.pasos.map((p) => `
+        <li><span class="${p.ok ? "ok" : "mal"}" aria-label="${p.ok ? "correcto" : "falló"}">${p.ok ? "✓" : "✗"}</span>
+          <b>${esc(p.paso)}</b><span>${esc(p.resultado)}</span><span class="ms">${esc(p.ms)} ms</span></li>`).join("")}
+      </ol>
+    </div>`).join("") : '<div class="vacio">Sin ejecuciones todavía. Se disparan solas con las reglas R1 y R2 (prueba los ataques en /demo).</div>';
 }
 
 function dibujarSeguridad(eventos, siem) {
@@ -788,7 +855,8 @@ async function manejarClic(evento) {
     emitir: ["/api/alertas/" + id + "/emitir", (r) => ["Aviso emitido · " + r.colonia, num(r.avisos_sms) + " SMS y " + num(r.avisos_whatsapp) + " WhatsApp (simulados)"]],
     "abrir-refugio": ["/api/refugios/" + id + "/abrir", (r) => ["Refugio abierto", r.nombre]],
     liberar: ["/api/sensores/" + encodeURIComponent(id) + "/liberar", (r) => ["Sensor liberado", r.id + " volverá a usarse con su siguiente lectura"]],
-    atender: ["/api/reportes/" + id + "/atender", () => ["Reporte atendido", "Se quitó del panel"]],
+    atender: ["/api/reportes/" + id + "/atender", () => ["Reporte atendido", "Se quitó del panel y se cerró su orden de trabajo"]],
+    "avanzar-ot": ["/api/erp/ordenes/" + id + "/avanzar", (r) => ["Orden " + r.folio, "Ahora está " + r.estado.replace("_", " ").toLowerCase()]],
   };
   if (!rutas[accion]) return;
   boton.disabled = true;

@@ -11,7 +11,7 @@ que viven solas se guarda solo como un NÚMERO por colonia (sin nombre ni CURP).
 """
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base, ahora
@@ -152,6 +152,27 @@ class ReporteCiudadano(Base):
     atendido: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+# ---------------------------------------------------------------- ERP: ÓRDENES DE TRABAJO
+class OrdenTrabajo(Base):
+    """Orden de trabajo (OT) para cuadrillas de campo, como en un ERP de mantenimiento/operación.
+    Se crean solas a partir de: alertas emitidas, playbooks SOAR y reportes ciudadanos."""
+    __tablename__ = "ordenes_trabajo"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tipo: Mapped[str] = mapped_column(String(30))       # RESPUESTA_ALERTA, MANTENIMIENTO_SENSOR, INCIDENTE_SEGURIDAD, REPORTE_CIUDADANO
+    origen: Mapped[str] = mapped_column(String(40), index=True)  # ej. "alerta #12", "playbook #3", "reporte #5"
+    colonia_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    sensor_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    descripcion: Mapped[str] = mapped_column(String(300))
+    prioridad: Mapped[str] = mapped_column(String(10))  # ALTA, MEDIA, BAJA
+    cuadrilla: Mapped[str] = mapped_column(String(60))
+    estado: Mapped[str] = mapped_column(String(20), default="ABIERTA", index=True)  # ABIERTA, EN_PROCESO, CERRADA
+    creada: Mapped[datetime] = mapped_column(DateTime, default=ahora)
+    actualizada: Mapped[datetime] = mapped_column(DateTime, default=ahora)
+    cerrada_en: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    responsable: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
 # ---------------------------------------------------------------- SEGURIDAD
 class EventoSeguridad(Base):
     """Bitácora de seguridad (lo que en una empresa se mandaría al SIEM)."""
@@ -179,3 +200,27 @@ class AlertaSiem(Base):
     sensor_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     descripcion: Mapped[str] = mapped_column(String(300))
     accion: Mapped[str] = mapped_column(String(200))
+
+
+class EjecucionPlaybook(Base):
+    """Bitácora de cada ejecución automática de un playbook SOAR, paso por paso."""
+    __tablename__ = "playbook_ejecuciones"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    playbook: Mapped[str] = mapped_column(String(10))          # PB-01, PB-02
+    nombre: Mapped[str] = mapped_column(String(80))
+    alerta_siem_id: Mapped[int | None] = mapped_column(ForeignKey("alertas_siem.id"), nullable=True)
+    objetivo: Mapped[str] = mapped_column(String(64))          # IP o sensor afectado
+    inicio: Mapped[datetime] = mapped_column(DateTime, default=ahora, index=True)
+    duracion_ms: Mapped[int] = mapped_column(Integer, default=0)
+    estado: Mapped[str] = mapped_column(String(15))            # COMPLETADO, FALLIDO
+    pasos: Mapped[str] = mapped_column(Text)                   # lista JSON de pasos con resultado
+
+
+class TokenRevocado(Base):
+    """Sesiones cerradas o revocadas (Zero Trust: un token robado deja de servir al cerrar sesión)."""
+    __tablename__ = "tokens_revocados"
+
+    jti: Mapped[str] = mapped_column(String(40), primary_key=True)
+    fecha: Mapped[datetime] = mapped_column(DateTime, default=ahora)
+    motivo: Mapped[str] = mapped_column(String(100))

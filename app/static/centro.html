@@ -39,6 +39,7 @@
     <nav class="pestanas" aria-label="Secciones">
       <button class="pestana activa" data-pestana="mapa">Mapa de riesgo</button>
       <button class="pestana" data-pestana="alertas">Alertas <span id="cuenta-alertas" class="cuenta oculto"></span></button>
+      <button class="pestana" data-pestana="erp">Operaciones (ERP) <span id="cuenta-erp" class="cuenta oculto"></span></button>
       <button class="pestana" data-pestana="refugios">Refugios</button>
       <button class="pestana" data-pestana="sensores">Red de sensores</button>
       <button class="pestana" data-pestana="seguridad">Seguridad <span id="cuenta-seguridad" class="cuenta oculto"></span></button>
@@ -150,6 +151,24 @@
     </section>
 
     <!-- ============ PESTAÑA: REFUGIOS ============ -->
+    <!-- ============ PESTAÑA: OPERACIONES (ERP) ============ -->
+    <section id="pestana-erp" class="seccion oculto">
+      <div class="tarjeta">
+        <div class="tarjeta-titulo">
+          <h2>Órdenes de trabajo</h2>
+          <span class="suave">se crean solas desde alertas emitidas, playbooks SOAR y reportes ciudadanos</span>
+          <button id="btn-exportar" class="btn derecha">Exportar CSV (integración ERP)</button>
+        </div>
+        <div id="resumen-erp" class="resumen-sensores"></div>
+        <div class="tabla-envoltura">
+          <table>
+            <thead><tr><th>Folio</th><th>Tipo</th><th>Prioridad</th><th>Estado</th><th>Colonia</th><th>Cuadrilla</th><th>Descripción</th><th>Origen</th><th>Creada</th><th></th></tr></thead>
+            <tbody id="tabla-erp"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <section id="pestana-refugios" class="seccion oculto">
       <div class="tarjeta">
         <div class="tarjeta-titulo"><h2>Refugios climáticos</h2><span class="suave">se abren al emitir una alerta naranja o roja, o a mano</span></div>
@@ -177,6 +196,10 @@
         <div class="vacio"><b>Acceso restringido.</b><br>Solo el rol <b>supervisor</b> puede ver la bitácora de seguridad (principio de mínimo privilegio).<br>Este intento quedó registrado.</div>
       </div>
       <div id="seguridad-contenido">
+        <div class="tarjeta seccion-soar">
+          <div class="tarjeta-titulo"><h2>Playbooks SOAR</h2><span class="suave">respuesta automática: el SIEM detecta, el SOAR contiene</span></div>
+          <div id="lista-soar" class="lista-soar"></div>
+        </div>
         <div class="rejilla-seguridad">
           <div class="tarjeta">
             <div class="tarjeta-titulo"><h2>Alertas SIEM</h2><span class="suave">reglas de correlación</span></div>

@@ -75,7 +75,7 @@ REGLA_INTRUSION = {
     "umbral": 5,
     "ventana_seg": 60,
     "severidad": "CRITICA",
-    "accion": "Bloquear la IP por 5 minutos y notificar al responsable de seguridad",
+    "accion": "Playbook SOAR PB-01: bloquear la IP 5 min, notificar al SOC y abrir orden de trabajo",
 }
 REGLA_MANIPULACION = {
     "nombre": "R2 - Sensor manipulado",
@@ -84,7 +84,7 @@ REGLA_MANIPULACION = {
     "umbral": 3,
     "ventana_seg": 300,
     "severidad": "ALTA",
-    "accion": "Poner el sensor en CUARENTENA (sus datos no se usan) y enviar cuadrilla a revisarlo",
+    "accion": "Playbook SOAR PB-02: cuarentena del sensor, notificar y orden de trabajo a cuadrilla técnica",
 }
 REGLAS = [REGLA_INTRUSION, REGLA_MANIPULACION]
 
@@ -121,23 +121,35 @@ def evaluar_reglas(db: Session, evento: EventoSeguridad) -> None:
         if ya_existe:
             continue
 
-        # Acción automática
-        if regla is REGLA_INTRUSION:
-            _ips_bloqueadas[valor] = time.time() + BLOQUEO_SEGUNDOS
-        elif regla is REGLA_MANIPULACION:
-            sensor = db.get(Sensor, valor)
-            if sensor:
-                sensor.estado = "CUARENTENA"
-
-        db.add(AlertaSiem(
+        alerta = AlertaSiem(
             fecha=ahora(), regla=regla["nombre"], severidad=regla["severidad"],
             ip=evento.ip if campo == "ip" else None,
             sensor_id=valor if campo == "sensor_id" else None,
             descripcion=f"{cuantos} eventos {sorted(regla['tipos'])} de {campo}={valor} "
                         f"en {regla['ventana_seg']} s (umbral {regla['umbral']})"[:300],
             accion=regla["accion"],
-        ))
-        print(f"[SIEM] *** {regla['severidad']} {regla['nombre']} ({campo}={valor}) -> {regla['accion']}")
+        )
+        db.add(alerta)
+        db.flush()
+        print(f"[SIEM] *** {regla['severidad']} {regla['nombre']} ({campo}={valor}) -> playbook SOAR")
+
+        # Respuesta automática: el SIEM detecta, el SOAR responde (ver soar.py)
+        from app.soar import ejecutar_playbook  # import local para evitar un ciclo de imports
+        ejecutar_playbook(db, regla, alerta, valor)
+
+
+def bloquear_ip(ip: str) -> None:
+    """Acción de contención usada por el playbook PB-01."""
+    _ips_bloqueadas[ip] = time.time() + BLOQUEO_SEGUNDOS
+
+
+def poner_en_cuarentena(db: Session, sensor_id: str) -> bool:
+    """Acción de contención usada por el playbook PB-02."""
+    sensor = db.get(Sensor, sensor_id)
+    if sensor is None:
+        return False
+    sensor.estado = "CUARENTENA"
+    return True
 
 
 # ================================================================ 3. SENSORES

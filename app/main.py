@@ -17,6 +17,7 @@ from app.catalogos import sembrar_datos
 from app.database import Base, SessionLocal, engine
 from app.motor import bucle_motor
 from app.rutas_demo import router as rutas_demo
+from app.rutas_erp import router as rutas_erp
 from app.rutas_operacion import router as rutas_operacion
 from app.rutas_publicas import router as rutas_publicas
 from app.rutas_seguridad import router as rutas_seguridad
@@ -74,6 +75,7 @@ app.include_router(rutas_publicas)
 app.include_router(rutas_operacion)
 app.include_router(rutas_seguridad)
 app.include_router(rutas_demo)
+app.include_router(rutas_erp)
 
 
 # ---------------------------------------------------------------- Páginas web (dashboard)

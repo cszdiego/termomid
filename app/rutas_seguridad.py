@@ -9,8 +9,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import iso, obtener_db
-from app.modelos import AlertaSiem, EventoSeguridad, Sensor
+from app.modelos import AlertaSiem, EjecucionPlaybook, EventoSeguridad, Sensor
 from app.seguridad import REGLAS, _ips_bloqueadas, solo_supervisor
+from app.soar import PLAYBOOKS, ejecucion_json
 
 router = APIRouter(prefix="/api", tags=["Seguridad (supervisor)"])
 
@@ -52,3 +53,16 @@ def liberar_sensor(sensor_id: str, db: Session = Depends(obtener_db), _u: dict =
     sensor.estado = "SIN_SENAL"  # vuelve a ACTIVO con su siguiente lectura válida
     db.commit()
     return {"id": sensor.id, "estado": sensor.estado}
+
+
+@router.get("/soar/playbooks")
+def playbooks(_u: dict = Depends(solo_supervisor)):
+    """Los playbooks SOAR: qué regla los dispara y sus pasos."""
+    return [{"regla": regla, **p} for regla, p in PLAYBOOKS.items()]
+
+
+@router.get("/soar/ejecuciones")
+def ejecuciones(limite: int = 20, db: Session = Depends(obtener_db), _u: dict = Depends(solo_supervisor)):
+    """Bitácora de las ejecuciones automáticas de los playbooks, paso por paso."""
+    filas = db.scalars(select(EjecucionPlaybook).order_by(EjecucionPlaybook.id.desc()).limit(min(limite, 100)))
+    return [ejecucion_json(e) for e in filas]
