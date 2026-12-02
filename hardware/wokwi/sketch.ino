@@ -13,7 +13,8 @@
 
   Telemetría: cada 5 s manda un JSON por HTTPS a la API de TermoMID.
   Zero Trust:
-    - El nodo verifica el certificado del servidor (no confía a ciegas: setCACert).
+    - El nodo verifica al servidor: cadena de certificados contra autoridades raíz y, como
+      respaldo, fijación de la huella SHA-256 del certificado (pinning). Nunca confía a ciegas.
     - El servidor verifica al nodo con su llave única (encabezado X-Sensor-Key).
     - La llave NO está en el código (el proyecto es público): se aprovisiona escribiéndola
       en el Monitor Serie. Sin llave, el nodo funciona solo en modo local.
@@ -209,18 +210,55 @@ void revisarLlave() {
   }
 }
 
+// ---------------- Conexión segura: dos formas de verificar al servidor ----------------
+// Modo A (preferido): validar la cadena de certificados contra las autoridades raíz.
+// Modo B (respaldo):  "fijación de certificado" (pinning): comparar la huella SHA-256 exacta del
+//                     certificado del servidor. Es más ligera para el chip y sigue garantizando
+//                     que hablamos con NUESTRO servidor. El nodo cambia solo a B si A falla 2 veces.
+const char* HOST_API = "termomid.onrender.com";
+const char* HUELLAS[] = {   // certificados de *.onrender.com (ECDSA y RSA), vigentes hasta el 17-feb-2027
+  "CE:FB:D8:EB:1A:68:4F:D7:89:6E:27:AF:39:69:1D:F9:5B:96:7F:89:68:1F:FD:DE:02:89:51:4A:B0:A5:8C:EA",
+  "07:E5:B5:90:0D:51:39:59:CC:3B:90:F8:5F:4F:6E:72:E5:66:0B:CC:72:D9:64:EE:00:D0:61:D0:1C:C0:E4:D1",
+};
+bool modoFijacion = false;
+int fallosCadena = 0;
+
+bool conectarSeguro(WiFiClientSecure& cliente) {
+  cliente.setHandshakeTimeout(30);   // el chip simulado es más lento que uno real (segundos)
+  if (!modoFijacion) {
+    cliente.setCACert(RAICES);
+    return cliente.connect(HOST_API, 443);
+  }
+  cliente.setInsecure();             // no valida la cadena... pero SÍ la huella exacta (abajo)
+  if (!cliente.connect(HOST_API, 443)) return false;
+  for (const char* huella : HUELLAS) {
+    if (cliente.verify(huella, HOST_API)) return true;
+  }
+  Serial.println("   ¡La huella del servidor NO coincide! Conexión cortada (posible intermediario).");
+  cliente.stop();
+  return false;
+}
+
 // ---------------- Envío por HTTPS ----------------
 void enviar(float t, float hr, float g, float ic) {
   if (WiFi.status() != WL_CONNECTED) { estadoNube = "sin WiFi"; return; }
   if (llave.length() == 0) { estadoNube = "sin llave: local"; return; }
 
   WiFiClientSecure cliente;
-  cliente.setCACert(RAICES);          // verifica que de verdad es nuestro servidor
-  cliente.setHandshakeTimeout(30);    // el chip simulado es más lento que uno real (segundos)
+  if (!conectarSeguro(cliente)) {
+    char error[120];
+    cliente.lastError(error, sizeof(error));
+    Serial.printf("   error TLS (modo %s): %s\n", modoFijacion ? "fijacion" : "cadena CA", error);
+    if (!modoFijacion && ++fallosCadena >= 2) {
+      modoFijacion = true;
+      Serial.println(">> Cambio a modo FIJACION DE CERTIFICADO (pinning SHA-256)");
+    }
+    estadoNube = "error TLS/red";
+    return;
+  }
   HTTPClient http;
-  http.setConnectTimeout(20000);      // conexión + negociación TLS
   http.setTimeout(20000);             // Render puede tardar si estaba dormido
-  http.begin(cliente, URL_API);
+  http.begin(cliente, URL_API);       // reutiliza la conexión segura ya verificada
   http.addHeader("Content-Type", "application/json");
   http.addHeader("X-Sensor-Key", llave);
 
@@ -237,7 +275,8 @@ void enviar(float t, float hr, float g, float ic) {
   }
   http.end();
 
-  if (codigo == 201) estadoNube = respuesta.indexOf("\"sospechosa\":true") >= 0 ? "201 SOSPECHOSA" : "201 OK";
+  if (codigo == 201) estadoNube = String(respuesta.indexOf("\"sospechosa\":true") >= 0 ? "201 SOSPECHOSA" : "201 OK")
+                                  + (modoFijacion ? " pin" : " CA");
   else if (codigo == 401) estadoNube = "401 llave rechazada";
   else if (codigo == 422) estadoNube = "422 fuera de rango";
   else if (codigo == 429) estadoNube = "429 bloqueado";
@@ -277,8 +316,8 @@ void setup() {
   Serial.println("\n=== TermoMID · nodo IIoT TMID-W01 ===");
   Serial.println("Para enviar a la nube, pega la llave del sensor (64 caracteres) y presiona Enter.");
   WiFi.begin(WIFI_RED, "", 6);
-  for (int i = 0; i < 40 && WiFi.status() != WL_CONNECTED; i++) { delay(250); Serial.print("."); }
-  Serial.println(WiFi.status() == WL_CONNECTED ? "\nWiFi conectado" : "\nSin WiFi (modo local)");
+  for (int i = 0; i < 120 && WiFi.status() != WL_CONNECTED; i++) { delay(250); Serial.print("."); }  // hasta 30 s
+  Serial.println(WiFi.status() == WL_CONNECTED ? "\nWiFi conectado" : "\nSin WiFi por ahora (seguirá intentando)");
 
   // Hora real por NTP: sin ella el ESP32 cree que es 1970 y no puede validar
   // las fechas de vigencia del certificado del servidor.
