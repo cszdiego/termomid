@@ -49,6 +49,13 @@ services:
         value: "5"
       - key: RETENCION_HORAS
         value: "6"
+      # Telemetría del nodo físico (ESP32 en Wokwi) por MQTT, con mensajes firmados (HMAC)
+      - key: MQTT_ACTIVO
+        value: "true"
+      - key: MQTT_BROKER
+        value: broker.hivemq.com
+      - key: MQTT_PREFIJO
+        value: termomid-anahuac/v1
 
 databases:
   - name: termomid-db

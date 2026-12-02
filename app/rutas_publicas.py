@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import config, erp
+from app import config, erp, mqtt_gateway
 from app.alertas import refugio_mas_cercano
 from app.calculos import distancia_km
 from app.consultas import ultimos_estados
@@ -49,7 +49,7 @@ def estado():
     dia, hora = reloj(config.DIA_SEGUNDOS)
     return {"dia_simulado": dia, "hora_simulada": round(hora, 2), "ola_calor": OLA.extra(dia) > 0,
             "extra_ola_hoy": OLA.extra_actual(dia), "dia_segundos": config.DIA_SEGUNDOS,
-            "simulador_interno": config.SIMULADOR_INTERNO}
+            "simulador_interno": config.SIMULADOR_INTERNO, "mqtt": mqtt_gateway.estado()}
 
 
 class LecturaEntrada(BaseModel):

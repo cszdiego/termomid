@@ -11,19 +11,21 @@
   Cómputo en el borde (edge): el nodo calcula el índice de calor con la misma fórmula
   de Rothfusz (NWS) que el servidor y prende el LED del nivel sin esperar a la nube.
 
-  Telemetría: cada 5 s manda un JSON por HTTPS a la API de TermoMID.
-  Zero Trust:
-    - El nodo verifica al servidor: cadena de certificados contra autoridades raíz y, como
-      respaldo, fijación de la huella SHA-256 del certificado (pinning). Nunca confía a ciegas.
-    - El servidor verifica al nodo con su llave única (encabezado X-Sensor-Key).
-    - La llave NO está en el código (el proyecto es público): se aprovisiona escribiéndola
+  Telemetría por MQTT (el protocolo estándar del IoT industrial): cada 5 s publica la
+  lectura en un broker; la nube de TermoMID está suscrita y responde en el tema "ack".
+  Es el mismo camino que siguen los datos LoRaWAN: gateway -> Network Server -> MQTT -> nube.
+
+  Zero Trust en un canal que NO es de confianza (broker público):
+    - El nodo NUNCA envía su llave: FIRMA cada mensaje con HMAC-SHA256 usando su llave
+      única (como el MIC con el que LoRaWAN autentica cada paquete).
+    - Cada mensaje lleva la hora real (NTP): la nube rechaza mensajes viejos o repetidos (replay).
+    - La llave no está en el código (el proyecto es público): se aprovisiona escribiéndola
       en el Monitor Serie. Sin llave, el nodo funciona solo en modo local.
 
   Datos simulados: los valores se mueven con los controles de cada sensor en Wokwi.
 */
 #include <WiFi.h>
-#include <WiFiClientSecure.h>
-#include <HTTPClient.h>
+#include <PubSubClient.h>
 #include <Wire.h>
 #include <DHT.h>
 #include <OneWire.h>
@@ -32,128 +34,41 @@
 #include <Adafruit_SSD1306.h>
 #include <math.h>
 #include <time.h>
+#include "mbedtls/md.h"
 
 // ---------------- Configuración ----------------
-const char* WIFI_RED      = "Wokwi-GUEST";   // red WiFi del simulador (sin contraseña)
-const char* URL_API       = "https://termomid.onrender.com/api/lecturas";
-const char* ID_SENSOR     = "TMID-W01";
-const unsigned long CADA_MS = 5000;          // intervalo de telemetría
+const char* WIFI_RED    = "Wokwi-GUEST";            // red WiFi del simulador (sin contraseña)
+const char* BROKER      = "broker.hivemq.com";      // broker MQTT público
+const int   PUERTO      = 1883;
+const char* ID_SENSOR   = "TMID-W01";
+const char* TEMA_DATOS  = "termomid-anahuac/v1/TMID-W01/telemetria";
+const char* TEMA_ACK    = "termomid-anahuac/v1/TMID-W01/ack";
+const unsigned long CADA_MS = 5000;                 // intervalo de telemetría
 
 // ---------------- Pines ----------------
-const int PIN_DHT     = 15;
-const int PIN_GLOBO   = 4;
-const int PIN_LUZ     = 34;
-const int PIN_VERDE   = 25;
+const int PIN_DHT      = 15;
+const int PIN_GLOBO    = 4;
+const int PIN_LUZ      = 34;
+const int PIN_VERDE    = 25;
 const int PIN_AMARILLO = 26;
-const int PIN_NARANJA = 27;
-const int PIN_ROJO    = 14;
+const int PIN_NARANJA  = 27;
+const int PIN_ROJO     = 14;
 const int PIN_ZUMBADOR = 13;
-
-// Autoridades raíz en las que confía el nodo (Google Trust Services y Let's Encrypt).
-// Render usa un certificado emitido por Google Trust Services (WE1 -> GTS Root R4).
-const char* RAICES =
-  // GTS Root R1
-  "-----BEGIN CERTIFICATE-----\n"
-  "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\n"
-  "bP6MvPJwNQzcmRk13NfIRmPVNnGuV/u3gm3c\n"
-  "-----END CERTIFICATE-----\n"
-  // GTS Root R3
-  "-----BEGIN CERTIFICATE-----\n"
-  "MIICCTCCAY6gAwIBAgINAgPluILrIPglJ209ZjAKBggqhkjOPQQDAzBHMQswCQYD\n"
-  "VQQGEwJVUzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2VzIExMQzEUMBIG\n"
-  "A1UEAxMLR1RTIFJvb3QgUjMwHhcNMTYwNjIyMDAwMDAwWhcNMzYwNjIyMDAwMDAw\n"
-  "WjBHMQswCQYDVQQGEwJVUzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2Vz\n"
-  "IExMQzEUMBIGA1UEAxMLR1RTIFJvb3QgUjMwdjAQBgcqhkjOPQIBBgUrgQQAIgNi\n"
-  "AAQfTzOHMymKoYTey8chWEGJ6ladK0uFxh1MJ7x/JlFyb+Kf1qPKzEUURout736G\n"
-  "jOyxfi//qXGdGIRFBEFVbivqJn+7kAHjSxm65FSWRQmx1WyRRK2EE46ajA2ADDL2\n"
-  "4CejQjBAMA4GA1UdDwEB/wQEAwIBhjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQW\n"
-  "BBTB8Sa6oC2uhYHP0/EqEr24Cmf9vDAKBggqhkjOPQQDAwNpADBmAjEA9uEglRR7\n"
-  "VKOQFhG/hMjqb2sXnh5GmCCbn9MN2azTL818+FsuVbu/3ZL3pAzcMeGiAjEA/Jdm\n"
-  "ZuVDFhOD3cffL74UOO0BzrEXGhF16b0DjyZ+hOXJYKaV11RZt+cRLInUue4X\n"
-  "-----END CERTIFICATE-----\n"
-  // GTS Root R4
-  "-----BEGIN CERTIFICATE-----\n"
-  "MIICCTCCAY6gAwIBAgINAgPlwGjvYxqccpBQUjAKBggqhkjOPQQDAzBHMQswCQYD\n"
-  "VQQGEwJVUzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2VzIExMQzEUMBIG\n"
-  "A1UEAxMLR1RTIFJvb3QgUjQwHhcNMTYwNjIyMDAwMDAwWhcNMzYwNjIyMDAwMDAw\n"
-  "WjBHMQswCQYDVQQGEwJVUzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2Vz\n"
-  "IExMQzEUMBIGA1UEAxMLR1RTIFJvb3QgUjQwdjAQBgcqhkjOPQIBBgUrgQQAIgNi\n"
-  "AATzdHOnaItgrkO4NcWBMHtLSZ37wWHO5t5GvWvVYRg1rkDdc/eJkTBa6zzuhXyi\n"
-  "QHY7qca4R9gq55KRanPpsXI5nymfopjTX15YhmUPoYRlBtHci8nHc8iMai/lxKvR\n"
-  "HYqjQjBAMA4GA1UdDwEB/wQEAwIBhjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQW\n"
-  "BBSATNbrdP9JNqPV2Py1PsVq8JQdjDAKBggqhkjOPQQDAwNpADBmAjEA6ED/g94D\n"
-  "9J+uHXqnLrmvT/aDHQ4thQEd0dlq7A/Cr8deVl5c1RxYIigL9zC2L7F8AjEA8GE8\n"
-  "p/SgguMh1YQdc4acLa/KNJvxn7kjNuK8YAOdgLOaVsjh4rsUecrNIdSUtUlD\n"
-  "-----END CERTIFICATE-----\n"
-  // ISRG Root X1
-  "-----BEGIN CERTIFICATE-----\n"
-  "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\n"
-  "-----END CERTIFICATE-----\n";
 
 DHT dht(PIN_DHT, DHT22);
 OneWire bus(PIN_GLOBO);
 DallasTemperature globo(&bus);
 Adafruit_SSD1306 pantalla(128, 64, &Wire, -1);
+WiFiClient red;
+PubSubClient mqtt(red);
 
-String llave = "";               // llave única del sensor (se escribe en el Monitor Serie)
-String estadoNube = "sin enviar";
-unsigned long ultimoEnvio = 0;
+String llave = "";                    // llave única del sensor (se escribe en el Monitor Serie)
+String estadoNube = "sin enviar";     // última respuesta de la nube (tema ack)
+unsigned long ultimoEnvio = 0, ultimoIntentoMqtt = 0;
 const char* NIVELES[] = {"VERDE", "AMARILLO", "NARANJA", "ROJO"};
+float uT = 0, uHR = 0, uG = 0, uLux = 0, uIC = 0;   // últimos valores (para redibujar)
+int uNivel = 0;
+bool redibujar = false;
 
 // ---------------- Índice de calor (Rothfusz / NWS), igual que app/calculos.py ----------------
 float indiceCalor(float tC, float hr) {
@@ -197,6 +112,21 @@ float luxDe(int lectura) {
   return pow(RL10 * 1e3 * pow(10, GAMMA) / resistencia, 1 / GAMMA);
 }
 
+// ---------------- Firma HMAC-SHA256 del mensaje (el nodo nunca envía su llave) ----------------
+String firmar(const String& mensaje) {
+  byte resumen[32];
+  mbedtls_md_context_t ctx;
+  mbedtls_md_init(&ctx);
+  mbedtls_md_setup(&ctx, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 1);   // 1 = modo HMAC
+  mbedtls_md_hmac_starts(&ctx, (const unsigned char*)llave.c_str(), llave.length());
+  mbedtls_md_hmac_update(&ctx, (const unsigned char*)mensaje.c_str(), mensaje.length());
+  mbedtls_md_hmac_finish(&ctx, resumen);
+  mbedtls_md_free(&ctx);
+  char hex[65];
+  for (int i = 0; i < 32; i++) sprintf(hex + 2 * i, "%02x", resumen[i]);
+  return String(hex);
+}
+
 // ---------------- Aprovisionamiento de la llave por el Monitor Serie ----------------
 void revisarLlave() {
   if (!Serial.available()) return;
@@ -204,100 +134,60 @@ void revisarLlave() {
   texto.trim();
   if (texto.length() == 64) {
     llave = texto;
-    Serial.println(">> Llave recibida. El nodo ya puede enviar a la nube.");
+    Serial.println(">> Llave recibida. El nodo ya firma y envía sus lecturas a la nube.");
   } else if (texto.length() > 0) {
     Serial.println(">> Llave inválida: debe tener 64 caracteres hexadecimales.");
   }
 }
 
-// ---------------- Conexión segura: dos formas de verificar al servidor ----------------
-// Modo A (preferido): validar la cadena de certificados contra las autoridades raíz.
-// Modo B (respaldo):  "fijación de certificado" (pinning): comparar la huella SHA-256 exacta del
-//                     certificado del servidor. Es más ligera para el chip y sigue garantizando
-//                     que hablamos con NUESTRO servidor. El nodo cambia solo a B si A falla 2 veces.
-const char* HOST_API = "termomid.onrender.com";
-const char* HUELLAS[] = {   // certificados de *.onrender.com (ECDSA y RSA), vigentes hasta el 17-feb-2027
-  "CE:FB:D8:EB:1A:68:4F:D7:89:6E:27:AF:39:69:1D:F9:5B:96:7F:89:68:1F:FD:DE:02:89:51:4A:B0:A5:8C:EA",
-  "07:E5:B5:90:0D:51:39:59:CC:3B:90:F8:5F:4F:6E:72:E5:66:0B:CC:72:D9:64:EE:00:D0:61:D0:1C:C0:E4:D1",
-};
-bool modoFijacion = false;
-int fallosCadena = 0;
-
-bool conectarSeguro(WiFiClientSecure& cliente) {
-  cliente.setHandshakeTimeout(30);   // el chip simulado es más lento que uno real (segundos)
-  if (!modoFijacion) {
-    cliente.setCACert(RAICES);
-    return cliente.connect(HOST_API, 443);
-  }
-  cliente.setInsecure();             // no valida la cadena... pero SÍ la huella exacta (abajo)
-  if (!cliente.connect(HOST_API, 443)) return false;
-  for (const char* huella : HUELLAS) {
-    if (cliente.verify(huella, HOST_API)) return true;
-  }
-  Serial.println("   ¡La huella del servidor NO coincide! Conexión cortada (posible intermediario).");
-  cliente.stop();
-  return false;
+// ---------------- MQTT ----------------
+void alRecibir(char* tema, byte* datos, unsigned int largo) {   // respuesta de la nube
+  estadoNube = "";
+  for (unsigned int i = 0; i < largo; i++) estadoNube += (char)datos[i];
+  Serial.printf("   nube -> %s\n", estadoNube.c_str());
+  redibujar = true;
 }
 
-// ---------------- Envío por HTTPS ----------------
+void mantenerMqtt() {
+  if (WiFi.status() != WL_CONNECTED || mqtt.connected()) return;
+  if (millis() - ultimoIntentoMqtt < 3000) return;
+  ultimoIntentoMqtt = millis();
+  String idCliente = String("termomid-") + ID_SENSOR + "-" + String((uint32_t)esp_random(), HEX);
+  if (mqtt.connect(idCliente.c_str())) {
+    mqtt.subscribe(TEMA_ACK);
+    Serial.println("MQTT conectado al broker");
+  } else {
+    Serial.printf("MQTT sin conexión (estado %d), reintentando...\n", mqtt.state());
+  }
+}
+
 void enviar(float t, float hr, float g, float ic) {
   if (WiFi.status() != WL_CONNECTED) { estadoNube = "sin WiFi"; return; }
-  if (llave.length() == 0) { estadoNube = "sin llave: local"; return; }
-
-  WiFiClientSecure cliente;
-  if (!conectarSeguro(cliente)) {
-    char error[120];
-    cliente.lastError(error, sizeof(error));
-    Serial.printf("   error TLS (modo %s): %s\n", modoFijacion ? "fijacion" : "cadena CA", error);
-    if (!modoFijacion && ++fallosCadena >= 2) {
-      modoFijacion = true;
-      Serial.println(">> Cambio a modo FIJACION DE CERTIFICADO (pinning SHA-256)");
-    }
-    estadoNube = "error TLS/red";
-    return;
-  }
-  HTTPClient http;
-  http.setTimeout(20000);             // Render puede tardar si estaba dormido
-  http.begin(cliente, URL_API);       // reutiliza la conexión segura ya verificada
-  http.addHeader("Content-Type", "application/json");
-  http.addHeader("X-Sensor-Key", llave);
+  if (llave.length() == 0)           { estadoNube = "sin llave: local"; return; }
+  if (time(nullptr) < 1700000000)     { estadoNube = "esperando hora NTP"; return; }
+  if (!mqtt.connected())              { estadoNube = "sin MQTT"; return; }
 
   char cuerpo[200];
   snprintf(cuerpo, sizeof(cuerpo),
-           "{\"sensor_id\":\"%s\",\"temperatura\":%.2f,\"humedad\":%.1f,\"globo_negro\":%.2f,\"ic_borde\":%.1f}",
-           ID_SENSOR, t, hr, g, ic);
-  int codigo = http.POST(cuerpo);
-  String respuesta = codigo > 0 ? http.getString() : "";
-  if (codigo < 0) {                   // diagnóstico: por qué falló la conexión segura
-    char error[120];
-    cliente.lastError(error, sizeof(error));
-    Serial.printf("   error HTTPS: %s | TLS: %s\n", http.errorToString(codigo).c_str(), error);
-  }
-  http.end();
-
-  if (codigo == 201) estadoNube = String(respuesta.indexOf("\"sospechosa\":true") >= 0 ? "201 SOSPECHOSA" : "201 OK")
-                                  + (modoFijacion ? " pin" : " CA");
-  else if (codigo == 401) estadoNube = "401 llave rechazada";
-  else if (codigo == 422) estadoNube = "422 fuera de rango";
-  else if (codigo == 429) estadoNube = "429 bloqueado";
-  else if (codigo < 0)    estadoNube = "error TLS/red";
-  else                    estadoNube = String(codigo);
-
-  Serial.printf("   nube -> HTTP %d %s\n", codigo, respuesta.c_str());
+           "{\"temperatura\":%.2f,\"humedad\":%.1f,\"globo_negro\":%.2f,\"ic_borde\":%.1f,\"ts\":%ld}",
+           t, hr, g, ic, (long)time(nullptr));
+  String mensaje = String(cuerpo) + "|" + firmar(cuerpo);   // <lectura>|<firma HMAC>
+  bool ok = mqtt.publish(TEMA_DATOS, mensaje.c_str());
+  Serial.printf("   publicado (%s): %s\n", ok ? "ok" : "FALLO", cuerpo);
 }
 
-void dibujar(float t, float hr, float g, float lux, float ic, int nivel) {
+void dibujar() {
   pantalla.clearDisplay();
   pantalla.setTextColor(SSD1306_WHITE);
   pantalla.setTextSize(1);
   pantalla.setCursor(0, 0);   pantalla.printf("TermoMID  %s", ID_SENSOR);
-  pantalla.setCursor(0, 11);  pantalla.printf("T %.1fC   HR %.0f%%", t, hr);
-  pantalla.setCursor(0, 21);  pantalla.printf("Glb %.1fC Luz %.0f", g, lux);
+  pantalla.setCursor(0, 11);  pantalla.printf("T %.1fC   HR %.0f%%", uT, uHR);
+  pantalla.setCursor(0, 21);  pantalla.printf("Glb %.1fC Luz %.0f", uG, uLux);
   pantalla.setTextSize(2);
-  pantalla.setCursor(0, 32);  pantalla.printf("IC %.1f", ic);
+  pantalla.setCursor(0, 32);  pantalla.printf("IC %.1f", uIC);
   pantalla.setTextSize(1);
-  pantalla.setCursor(0, 50);  pantalla.printf("%s", NIVELES[nivel]);
-  pantalla.setCursor(0, 57);  pantalla.printf("%s", estadoNube.c_str());
+  pantalla.setCursor(0, 49);  pantalla.printf("%s", NIVELES[uNivel]);
+  pantalla.setCursor(0, 57);  pantalla.printf("%s", estadoNube.substring(0, 21).c_str());
   pantalla.display();
 }
 
@@ -319,16 +209,22 @@ void setup() {
   for (int i = 0; i < 120 && WiFi.status() != WL_CONNECTED; i++) { delay(250); Serial.print("."); }  // hasta 30 s
   Serial.println(WiFi.status() == WL_CONNECTED ? "\nWiFi conectado" : "\nSin WiFi por ahora (seguirá intentando)");
 
-  // Hora real por NTP: sin ella el ESP32 cree que es 1970 y no puede validar
-  // las fechas de vigencia del certificado del servidor.
+  // Hora real por NTP: cada mensaje lleva su hora para que la nube rechace repeticiones
   configTime(0, 0, "pool.ntp.org", "time.google.com");
   Serial.print("Sincronizando hora (NTP)");
   for (int i = 0; i < 40 && time(nullptr) < 1700000000; i++) { delay(250); Serial.print("."); }
-  Serial.println(time(nullptr) >= 1700000000 ? " listo" : " sin hora (el TLS podría fallar)");
+  Serial.println(time(nullptr) >= 1700000000 ? " listo" : " todavía no (se reintentará)");
+
+  mqtt.setServer(BROKER, PUERTO);
+  mqtt.setCallback(alRecibir);
+  mqtt.setBufferSize(512);
 }
 
 void loop() {
   revisarLlave();
+  mantenerMqtt();
+  mqtt.loop();
+  if (redibujar) { dibujar(); redibujar = false; }
   if (millis() - ultimoEnvio < CADA_MS) return;
   ultimoEnvio = millis();
 
@@ -342,7 +238,8 @@ void loop() {
   float ic = indiceCalor(t, hr);
   int nivel = nivelDe(ic);
   semaforo(nivel);                       // la alerta local funciona aunque no haya red
+  uT = t; uHR = hr; uG = g; uLux = lux; uIC = ic; uNivel = nivel;
   Serial.printf("T=%.1fC HR=%.0f%% Globo=%.1fC Luz=%.0flx -> IC=%.1fC (%s)\n", t, hr, g, lux, ic, NIVELES[nivel]);
   enviar(t, hr, g, ic);
-  dibujar(t, hr, g, lux, ic, nivel);
+  dibujar();
 }

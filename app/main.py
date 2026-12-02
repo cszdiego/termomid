@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import modelos  # noqa: F401  (importarlo registra las tablas en Base)
+from app import mqtt_gateway
 from app.catalogos import sembrar_datos
 from app.database import Base, SessionLocal, engine
 from app.motor import bucle_motor
@@ -30,8 +31,10 @@ async def ciclo_de_vida(app: FastAPI):
     with SessionLocal() as db:
         sembrar_datos(db)
     tarea = asyncio.create_task(bucle_motor())
+    mqtt_gateway.iniciar()  # suscripción MQTT para el nodo físico (Wokwi)
     yield
     tarea.cancel()  # al apagar el servidor, detenemos el motor
+    mqtt_gateway.detener()
 
 
 app = FastAPI(

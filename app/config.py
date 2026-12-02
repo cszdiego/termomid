@@ -78,5 +78,11 @@ CONFIAR_PROXY = os.getenv("CONFIAR_PROXY", "false").lower() == "true"
 # Cuántas entradas, contando desde la derecha, agregan los proxies de confianza (normalmente 1).
 PROXY_SALTOS = int(os.getenv("PROXY_SALTOS", "1"))
 
+# --- MQTT (entrada de telemetría del nodo físico, como un Network Server LoRaWAN) ---
+MQTT_ACTIVO = os.getenv("MQTT_ACTIVO", "true").lower() == "true"
+MQTT_BROKER = os.getenv("MQTT_BROKER", "broker.hivemq.com")
+MQTT_PUERTO = int(os.getenv("MQTT_PUERTO", "1883"))
+MQTT_PREFIJO = os.getenv("MQTT_PREFIJO", "termomid-anahuac/v1")
+
 # Zona horaria en la que se MUESTRAN las fechas (en la base de datos todo se guarda en UTC).
 ZONA_HORARIA = "America/Merida"
