@@ -12,6 +12,24 @@ software y debe desarrollarse en el PDF.
 - **Repositorio:** https://github.com/cszdiego/termomid
 - **Capturas para el PDF:** carpeta [`docs/capturas/`](docs/capturas/)
 
+
+## 0. Actualización · Evaluación ordinaria (lo agregado sobre el parcial)
+
+| Componente | Qué hace | Dónde |
+|---|---|---|
+| **Nodo IIoT en hardware virtual** | ESP32 en Wokwi con DHT22 (temperatura y humedad), DS18B20 (globo negro), fotorresistencia, OLED, semáforo de 4 LED y zumbador. Calcula el índice de calor en el borde y alerta localmente sin red | `hardware/wokwi/` |
+| **Telemetría por MQTT firmada** | El nodo publica en `broker.hivemq.com`, tema `termomid-anahuac/v1/TMID-W01/telemetria`; la nube se suscribe y responde en `…/ack`. Cada mensaje va firmado con HMAC-SHA256 (la llave nunca viaja) y con hora NTP; se rechazan firmas inválidas, mensajes de más de 5 min y repetidos (*replay*) | `app/mqtt_gateway.py` |
+| **Nodo piloto en el catálogo** | Colonia 16 "Campus Anáhuac (nodo piloto)" y sensor 61 `TMID-W01` (sus datos solo llegan del dispositivo) | `app/catalogos.py` |
+| **Playbooks SOAR** | R1 → PB-01 "Contención de intrusión"; R2 → PB-02 "Aislamiento de sensor". 6 pasos auditados: detectar, enriquecer, contener, notificar, ticket ERP y verificar, con duración en ms (medido: 3 a 5 ms) | `app/soar.py` |
+| **ERP de órdenes de trabajo** | Órdenes automáticas desde alertas emitidas, playbooks y reportes ciudadanos; cuadrilla por zona; flujo abierta → en proceso → cerrada; exportación CSV para un ERP externo | `app/erp.py`, `app/rutas_erp.py` |
+| **MFA (TOTP, RFC 6238)** | Contraseña + código de 6 dígitos de Google/Microsoft Authenticator; ventana de ±30 s; un código no se reusa; los fallos (`MFA_FALLIDO`) alimentan R1. Alta con `mfa_alta.py` | `app/seguridad.py` |
+| **Revocación de sesiones** | Cada token lleva un identificador (`jti`); "Salir" lo revoca y deja de servir | `POST /api/logout` |
+| **Panel Zero Trust** | 8 controles con evidencia en vivo de las últimas 24 h | `GET /api/seguridad/zero-trust` |
+| **KPIs de negocio** | Respuesta, alcance, operación y seguridad (MTTR) | `GET /api/kpis-negocio`, pestaña KPIs |
+| **App instalable (PWA)** | Manifiestos, íconos y service worker "primero la red" (la API nunca se guarda en caché) | `app/static/sw.js` |
+
+Totales actuales: **16 colonias** (15 simuladas + nodo piloto), **61 sensores** (60 simulados + 1 físico virtual), 10 refugios, 13 tablas.
+
 ---
 
 ## 1. Qué es
@@ -43,14 +61,14 @@ y mediciones. No se usó ninguna fuente oficial dentro del software.
 
 | Capa | Tecnología |
 |---|---|
-| Backend | Python 3.13.11, FastAPI 0.115.12, SQLAlchemy 2.0.40, uvicorn 0.34.2 (un solo proceso) |
+| Backend | Python 3.13.11, FastAPI 0.115.12, SQLAlchemy 2.0.40, uvicorn 0.34.2 (un solo proceso), paho-mqtt 2.1.0 |
 | Base de datos | PostgreSQL 16 en la nube; SQLite en local. La URL viene de `DATABASE_URL` |
 | Frontend | HTML + CSS + JavaScript sin frameworks ni compilación; Leaflet 1.9.4 (mapa) y Chart.js 4.4.1 (gráfica), incluidos en el repositorio |
 | Nube | Render (PaaS), plan gratuito, región Virginia (EE. UU.), definido en `render.yaml` (Blueprint) |
 | Mapa base | Teselas de OpenStreetMap (única dependencia externa del navegador) |
 
 **Organización del código (`app/`):** `config.py` (variables de entorno), `database.py` (conexión),
-`modelos.py` (10 tablas), `catalogos.py` (datos maestros), `simulacion.py` (clima y sensores),
+`modelos.py` (13 tablas), `catalogos.py` (datos maestros), `simulacion.py` (clima y sensores),
 `calculos.py` (índice de calor, niveles, IRC), `pronostico.py`, `alertas.py` (flujo ERP),
 `ingesta.py` (filtros de cada lectura), `seguridad.py` (bitácora, SIEM, login, roles),
 `llaves.py` (llave por sensor), `motor.py` (tarea de fondo), `consultas.py` (KPIs),
@@ -154,7 +172,7 @@ PROPUESTA ──(1 firma)──► APROBADA ──► EMITIDA ──► CERRADA
 
 Las contraseñas **no están en el código**: en Render se generan al azar (`generateValue`) y se ven en el
 panel del servicio, en *Environment*. El login entrega un token firmado con HMAC-SHA256 que dura 8 horas.
-**En producción se agregaría MFA** (segundo factor) y contraseñas guardadas con hash (Argon2/bcrypt).
+**MFA implementado (ordinario):** el login exige además un código TOTP de 6 dígitos (ver sección 0). En producción las contraseñas se guardarían con hash (Argon2/bcrypt).
 
 ## 8. Ciberseguridad implementada
 
@@ -182,7 +200,7 @@ panel del servicio, en *Environment*. El login entrega un token firmado con HMAC
 | Agrupado por | IP de origen | ID del sensor |
 | Umbral y ventana | 5 o más en 60 s | 3 o más en 300 s |
 | Severidad | CRÍTICA | ALTA |
-| Acción automática | Bloquear la IP 5 minutos (rechazo 429) y notificar | Poner el sensor en CUARENTENA (sus datos no se usan) y enviar cuadrilla |
+| Respuesta automática (SOAR) | Playbook PB-01: bloquear la IP 5 min (429), notificar, orden de trabajo al Equipo SOC | Playbook PB-02: CUARENTENA del sensor, notificar, orden de trabajo a cuadrilla técnica |
 
 Cada disparo crea un registro en `alertas_siem`. No se repite la misma alerta dentro de su ventana.
 En la demo, los ataques usan IPs **reservadas para documentación** (203.0.113.66 y 203.0.113.77), así que
@@ -219,7 +237,7 @@ el bloqueo nunca cae sobre la computadora de quien presenta.
 - Datos 100 % simulados; coordenadas aproximadas; los porcentajes por colonia son inventados.
 - Pronóstico simplificado (regional simulado + ajuste promedio), no Kriging ni LightGBM.
 - La llave HMAC por sensor **simula** el certificado X.509; no hay TLS mutuo ni chip seguro.
-- Login sin MFA; contraseñas en variables de entorno, no con hash en base de datos.
+- MFA por TOTP implementado, pero las contraseñas viven en variables de entorno, no con hash en base de datos.
 - La bitácora vive en la misma base de datos; no se envía a un SIEM externo.
 - El estado de la ola de calor y las IPs bloqueadas vive en memoria: se pierde si el servidor se reinicia.
 - Plan gratuito: el servicio se duerme tras 15 min sin tráfico (tarda ~1 min en despertar) y la base
@@ -227,6 +245,8 @@ el bloqueo nunca cae sobre la computadora de quien presenta.
   borra. Sin respaldos.
 - Región en EE. UU. (Virginia), no en México.
 - SMS, WhatsApp, llamadas y refugios son simulados; no se envía nada.
+- El nodo físico es hardware **virtual** (Wokwi) y usa un broker MQTT público sin TLS; la integridad se protege con firma HMAC por mensaje, no con cifrado.
+- Las notificaciones de los playbooks SOAR son simuladas (se registran, no se envían).
 - Textos en maya: traducción breve de apoyo que debe validar un hablante nativo (p. ej., INDEMAYA).
 
 ## 13. Lo que NO está en el software y debe ir en el PDF

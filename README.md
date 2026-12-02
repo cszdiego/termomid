@@ -3,11 +3,11 @@
 Prototipo alfa del proyecto de la materia *Informática en la Cuarta Revolución Industrial*
 (Universidad Anáhuac Mérida). **Todos los datos son simulados**: no son mediciones ni registros reales.
 
-TermoMID simula una red IoT de 60 sensores LoRaWAN repartidos en 15 colonias de Mérida.
+TermoMID simula una red IoT de 60 sensores LoRaWAN repartidos en 15 colonias de Mérida, más un **nodo IIoT en hardware virtual** (ESP32 en Wokwi) que publica por MQTT con mensajes firmados.
 El backend en la nube ingesta y valida la telemetría, calcula el índice de calor (fórmula de Rothfusz, NWS),
 el Índice de Riesgo por Colonia (IRC = Peligro × Vulnerabilidad × (1 − Capacidad)) y un pronóstico a
 +24/+48/+72 h. El modelo **propone** alertas y una persona las **aprueba** (la roja con doble firma).
-Incluye bitácora de seguridad y reglas de detección tipo SIEM.
+Incluye un ERP de órdenes de trabajo, tablero móvil instalable (PWA), KPIs de negocio y un SOC con **Zero Trust** (MFA por TOTP, identidad por dispositivo, sesiones revocables), reglas **SIEM** activas y **playbooks SOAR** automáticos.
 
 | Página | Para quién |
 |---|---|
@@ -30,6 +30,16 @@ uvicorn app.main:app --reload
 
 Abre http://127.0.0.1:8000/centro. Sin `DATABASE_URL` se usa SQLite (`termomid.db`).
 Para probar el gateway externo: `python simulador.py` (o `--url https://...` contra la nube).
+
+## Nodo IIoT (Wokwi)
+
+Instrucciones y código en [`hardware/wokwi/`](hardware/wokwi/README.md). El nodo publica en el broker MQTT
+`broker.hivemq.com` y la nube (`app/mqtt_gateway.py`) valida la firma HMAC de cada mensaje.
+
+## MFA (segundo factor)
+
+El centro de mando pide contraseña **y** un código de 6 dígitos. Para dar de alta el código en Google o
+Microsoft Authenticator: `python mfa_alta.py` (o `--env .env.render` para la nube). Lo que imprime es secreto.
 
 ## Desplegar en Render
 
