@@ -33,7 +33,7 @@ Para probar el gateway externo: `python simulador.py` (o `--url https://...` con
 
 ## Nodo IIoT (Wokwi)
 
-Instrucciones y código en [`hardware/wokwi/`](hardware/wokwi/README.md). El nodo publica en el broker MQTT
+**Simulación en línea:** https://wokwi.com/projects/482263042519823361 · Instrucciones y código en [`hardware/wokwi/`](hardware/wokwi/README.md). El nodo publica en el broker MQTT
 `broker.hivemq.com` y la nube (`app/mqtt_gateway.py`) valida la firma HMAC de cada mensaje.
 
 ## MFA (segundo factor)

@@ -1,5 +1,7 @@
 # Nodo IIoT piloto TMID-W01 (ESP32 en Wokwi)
 
+**Simulación en línea:** https://wokwi.com/projects/482263042519823361
+
 Hardware **simulado** que representa un nodo de campo de TermoMID instalado en el campus
 (colonia "Campus Anáhuac (nodo piloto)" en el centro de mando).
 
