@@ -23,7 +23,7 @@ Hardware **simulado** que representa un nodo de campo de TermoMID instalado en e
    Es el mismo camino de los datos LoRaWAN en producción: gateway → Network Server → MQTT → nube.
 4. **Zero Trust en un canal no confiable:** el nodo **nunca envía su llave**. Firma cada mensaje con
    **HMAC-SHA256** (como el MIC de LoRaWAN) e incluye la hora real (NTP). La nube rechaza mensajes con
-   firma inválida, viejos (más de 2 min) o repetidos (*replay*) y los registra en la bitácora (regla R1).
+   firma inválida, viejos (más de 5 min) o repetidos (*replay*) y los registra en la bitácora (regla R1).
 
 Formato del mensaje: `{"temperatura":..,"humedad":..,"globo_negro":..,"ic_borde":..,"ts":..}|<firma HMAC hex>`
 

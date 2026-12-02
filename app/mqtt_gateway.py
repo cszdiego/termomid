@@ -9,7 +9,7 @@ Seguridad (Zero Trust en un canal que NO es de confianza):
   - El nodo NUNCA manda su llave. Firma cada mensaje con HMAC-SHA256 usando su llave única
     (equivalente al MIC con el que LoRaWAN autentica cada paquete).
   - Formato del mensaje:  <JSON con la lectura y su hora 'ts'>|<firma HMAC en hexadecimal>
-  - Se rechaza: firma inválida, mensaje viejo (más de 120 s) o repetido (ataque de "replay").
+  - Se rechaza: firma inválida, mensaje viejo (más de 5 min) o repetido/no más nuevo que el anterior ("replay").
   - Lo aceptado pasa por la MISMA ingesta que la API (rangos, manipulación, SIEM y SOAR).
   - Se responde al nodo en el tema .../ack para que muestre el resultado en su pantalla.
 
@@ -32,7 +32,7 @@ from app.llaves import llave_sensor
 from app.modelos import Sensor
 from app.seguridad import registrar_evento
 
-VENTANA_SEG = 120                 # antigüedad máxima aceptada de un mensaje
+VENTANA_SEG = 300                 # antigüedad máxima aceptada (holgura: el reloj de un chip simulado se atrasa)
 _ultimo_ts: dict[str, int] = {}   # último 'ts' aceptado por sensor (anti-replay)
 _estado = {"conectado": False, "recibidos": 0, "aceptados": 0, "rechazados": 0}
 _cliente: mqtt.Client | None = None

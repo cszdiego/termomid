@@ -64,7 +64,7 @@ PubSubClient mqtt(red);
 
 String llave = "";                    // llave única del sensor (se escribe en el Monitor Serie)
 String estadoNube = "sin enviar";     // última respuesta de la nube (tema ack)
-unsigned long ultimoEnvio = 0, ultimoIntentoMqtt = 0;
+unsigned long ultimoEnvio = 0, ultimoIntentoMqtt = 0, ultimaHora = 0;
 const char* NIVELES[] = {"VERDE", "AMARILLO", "NARANJA", "ROJO"};
 float uT = 0, uHR = 0, uG = 0, uLux = 0, uIC = 0;   // últimos valores (para redibujar)
 int uNivel = 0;
@@ -218,10 +218,19 @@ void setup() {
   mqtt.setServer(BROKER, PUERTO);
   mqtt.setCallback(alRecibir);
   mqtt.setBufferSize(512);
+  // La simulación corre más lento que el tiempo real: señal de vida ("keepalive") amplia
+  // para que el broker no dé por muerto al nodo entre publicaciones.
+  mqtt.setKeepAlive(60);
+  mqtt.setSocketTimeout(20);
 }
 
 void loop() {
   revisarLlave();
+  // Resincroniza la hora cada 30 s: el reloj de un chip simulado se atrasa respecto al real
+  if (WiFi.status() == WL_CONNECTED && millis() - ultimaHora > 30000) {
+    ultimaHora = millis();
+    configTime(0, 0, "pool.ntp.org", "time.google.com");
+  }
   mantenerMqtt();
   mqtt.loop();
   if (redibujar) { dibujar(); redibujar = false; }
