@@ -1,0 +1,8 @@
+# Librerías del nodo TermoMID (Wokwi las instala solas)
+DHT sensor library
+Adafruit Unified Sensor
+OneWire
+DallasTemperature
+Adafruit GFX Library
+Adafruit SSD1306
+Adafruit BusIO

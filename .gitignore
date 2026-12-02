@@ -25,3 +25,6 @@ TermoMID___Pitch_ejecutivo_1.pdf
 # Copias locales de secretos de la nube (no se suben)
 .env.*
 !.env.example
+
+# Entregables con nombres del equipo y llaves (no se suben al repositorio público)
+entrega/

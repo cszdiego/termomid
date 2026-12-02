@@ -49,6 +49,13 @@ REFUGIOS = [
 ]
 
 
+# Nodo piloto: un ESP32 simulado en Wokwi (hardware virtual) instalado en el campus.
+# NO está en la lista de los 60 sensores simulados: sus datos solo llegan del dispositivo.
+COLONIA_PILOTO = ("campus_anahuac", "Campus Anáhuac (nodo piloto)", 21.0870, -89.6370, 450,
+                  6000, 0.03, 0.10, 0.50, 0)
+SENSOR_FISICO = {"id": "TMID-W01", "colonia_id": "campus_anahuac", "lat": 21.0870, "lon": -89.6370}
+
+
 def calcular_vulnerabilidad(pct_mayores: float, pct_sin_ac: float) -> float:
     """Vulnerabilidad 0..1 = mitad por personas mayores + mitad por hogares sin aire acondicionado.
     Un 25 % de mayores o más se considera el máximo (vale 1)."""
@@ -100,9 +107,31 @@ def lista_sensores() -> list[dict]:
 
 
 def sembrar_datos(db: Session) -> None:
-    """Carga los datos maestros la primera vez que arranca la app (si la BD está vacía)."""
-    if db.scalar(select(Colonia.id).limit(1)):
-        return  # ya hay datos
+    """Carga los datos maestros la primera vez que arranca la app (si la BD está vacía)
+    y se asegura de que exista el nodo piloto (también en bases ya creadas)."""
+    if not db.scalar(select(Colonia.id).limit(1)):
+        _sembrar_catalogo(db)
+    _asegurar_nodo_piloto(db)
+
+
+def _asegurar_nodo_piloto(db: Session) -> None:
+    """Agrega la colonia y el sensor del nodo físico (Wokwi) si todavía no existen."""
+    cid, nombre, lat, lon, radio, pob, mayores, sin_ac, arbolado, padron = COLONIA_PILOTO
+    if db.get(Colonia, cid) is None:
+        db.add(Colonia(
+            id=cid, nombre=nombre, lat=lat, lon=lon, radio_m=radio, poblacion=pob,
+            pct_mayores=mayores, pct_sin_ac=sin_ac, arbolado=arbolado,
+            vulnerabilidad=calcular_vulnerabilidad(mayores, sin_ac),
+            capacidad=calcular_capacidad(arbolado, 0), padron_mayores_solos=padron,
+        ))
+        db.flush()
+    if db.get(Sensor, SENSOR_FISICO["id"]) is None:
+        db.add(Sensor(**SENSOR_FISICO))
+    db.commit()
+
+
+def _sembrar_catalogo(db: Session) -> None:
+    """Datos maestros simulados: 15 colonias, 60 sensores y 10 refugios."""
 
     refugios_por_colonia = {}
     for _n, cid, *_ in REFUGIOS:

@@ -261,6 +261,8 @@ function construirCeldas(colonias) {
       celdas.push({ poligono, coloniaId: mejor.id });
     }
   }
+  // Encuadre para que se vean todas las colonias (incluido el nodo piloto del campus, al norte)
+  mapa.fitBounds(colonias.map((c) => [c.lat, c.lon]), { padding: [24, 24] });
   // Nombres de colonia
   for (const c of colonias) {
     L.tooltip({ permanent: true, direction: "center", className: "etiqueta-colonia", interactive: false })
@@ -290,12 +292,15 @@ function pintarMapa() {
     const estilo = s.estado === "ACTIVO" ? { color: "#ffffff", fillColor: "#1c2a32", radius: 3.5, weight: 1, fillOpacity: 1 }
       : s.estado === "CUARENTENA" ? { color: "#6b3fa0", fillColor: "#ffffff", radius: 5.5, weight: 3, fillOpacity: 1 }
       : { color: "#7d8a91", fillColor: "#ffffff", radius: 3.5, weight: 1.5, fillOpacity: 1 };
+    // El nodo físico (ESP32 en Wokwi) se distingue con un anillo naranja más grande
+    const fisico = s.id.startsWith("TMID-W");
+    if (fisico && s.estado !== "CUARENTENA") Object.assign(estilo, { color: "#e8711a", radius: 7, weight: 3 });
     let m = marcadoresSensor[s.id];
     if (!m) {
       m = marcadoresSensor[s.id] = L.circleMarker([s.lat, s.lon], estilo).addTo(capas.sensores);
     }
     m.setStyle(estilo);
-    ponerTooltip(m, esc(s.id) + " · " + esc(textoEstadoSensor(s.estado)));
+    ponerTooltip(m, esc(s.id) + (fisico ? " · nodo físico (Wokwi)" : "") + " · " + esc(textoEstadoSensor(s.estado)));
   }
 
   for (const r of refugios) {
