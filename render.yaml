@@ -32,6 +32,8 @@ services:
         generateValue: true
       - key: DEMO_PASSWORD
         generateValue: true
+      - key: MFA_SEMILLA        # semilla de los códigos MFA (TOTP) de operador y supervisor
+        generateValue: true
       # --- Configuración ---
       - key: CONFIAR_PROXY      # leer la IP real del encabezado X-Forwarded-For de Render
         value: "true"

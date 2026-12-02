@@ -57,10 +57,12 @@ async function entrar(evento) {
   try {
     const r = await api("/api/login", {
       method: "POST",
-      body: JSON.stringify({ usuario: $("login-usuario").value, password: $("login-password").value }),
+      body: JSON.stringify({ usuario: $("login-usuario").value, password: $("login-password").value,
+                             codigo: $("login-codigo").value.trim() }),
     });
     guardar("sessionStorage", "termomid_token", r.token);
     $("login-password").value = "";
+    $("login-codigo").value = "";
     mostrarAplicacion({ usuario: r.usuario, rol: r.rol });
   } catch (e) {
     error.textContent = e.message;  // textContent: nunca interpreta HTML
@@ -68,7 +70,9 @@ async function entrar(evento) {
   }
 }
 
-function salir() {
+/** Cierra la sesión en el servidor (revoca el token) y luego en el navegador. */
+async function salir() {
+  try { await api("/api/logout", { method: "POST" }); } catch (e) { /* el token ya no era válido */ }
   borrar("sessionStorage", "termomid_token");
   location.reload();
 }
@@ -125,7 +129,7 @@ async function actualizar() {
     actualizarErp();
     if (estado.usuario.rol === "supervisor") actualizarSeguridad(false);
   } catch (e) {
-    if (e.status === 401) { salir(); return; }
+    if (e.status === 401) { borrar("sessionStorage", "termomid_token"); location.reload(); return; }
     if (!estado.sinConexion) toast("Sin conexión con el servidor", "Reintentando cada 4 segundos…", "ROJO");
     estado.sinConexion = true;
   }
@@ -764,9 +768,11 @@ async function actualizarSeguridad(alAbrir) {
     return;
   }
   try {
-    const [eventos, siem, soar] = await Promise.all([api("/api/seguridad/eventos?limite=60"), api("/api/seguridad/siem"),
-                                                     api("/api/soar/ejecuciones?limite=6")]);
+    const [eventos, siem, soar, zt] = await Promise.all([api("/api/seguridad/eventos?limite=60"), api("/api/seguridad/siem"),
+                                                         api("/api/soar/ejecuciones?limite=6"), api("/api/seguridad/zero-trust")]);
     dibujarSoar(soar);
+    $("tabla-zero-trust").innerHTML = zt.map((c) => `<tr><td><b>${esc(c.control)}</b></td>
+      <td class="envolver">${esc(c.como)}</td><td class="envolver">${esc(c.evidencia)}</td></tr>`).join("");
     if (!estado.reglas) estado.reglas = await api("/api/seguridad/reglas");
     dibujarSeguridad(eventos, siem);
   } catch (e) { /* se reintenta */ }

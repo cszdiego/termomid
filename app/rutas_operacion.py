@@ -14,9 +14,10 @@ from app.calculos import distancia_km, peligro
 from app.consultas import kpis, resumen_colonias
 from app.database import ahora, iso, obtener_db
 from app.mensajes import TIPOS_REPORTE, mensaje_alerta
-from app.modelos import Alerta, Colonia, EstadoColonia, OrdenTrabajo, Refugio, ReporteCiudadano, Sensor
+from app.modelos import (Alerta, Colonia, EstadoColonia, OrdenTrabajo, Refugio, ReporteCiudadano, Sensor,
+                          TokenRevocado)
 from app.pronostico import curva_colonia
-from app.seguridad import (crear_token, ip_bloqueada, obtener_ip, registrar_evento,
+from app.seguridad import (codigo_mfa_valido, crear_token, ip_bloqueada, obtener_ip, registrar_evento,
                            usuario_actual, verificar_credenciales)
 
 router = APIRouter(prefix="/api", tags=["Centro de mando"])
@@ -25,12 +26,13 @@ router = APIRouter(prefix="/api", tags=["Centro de mando"])
 class LoginEntrada(BaseModel):
     usuario: str
     password: str
+    codigo: str | None = None  # código MFA de 6 dígitos de la app autenticadora
 
 
 @router.post("/login")
 def login(datos: LoginEntrada, request: Request, db: Session = Depends(obtener_db)):
-    """Inicia sesión y devuelve un token. Cada fallo queda en la bitácora (y alimenta la regla SIEM R1).
-    En producción aquí se pediría además un segundo factor (MFA)."""
+    """Inicia sesión con DOS factores: contraseña (algo que sabes) + código TOTP de la app
+    autenticadora del celular (algo que tienes). Cada fallo queda en la bitácora y alimenta la regla R1."""
     ip = obtener_ip(request)
     if ip_bloqueada(ip):
         raise HTTPException(429, "IP bloqueada temporalmente por la regla de intrusión")
@@ -40,7 +42,20 @@ def login(datos: LoginEntrada, request: Request, db: Session = Depends(obtener_d
                          motivo=f"Contraseña incorrecta para el usuario '{datos.usuario[:40]}'",
                          severidad="MEDIA")
         raise HTTPException(401, "Usuario o contraseña incorrectos")
-    return {"token": crear_token(usuario["usuario"], usuario["rol"]), **usuario}
+    if config.MFA_ACTIVO and not codigo_mfa_valido(usuario["usuario"], (datos.codigo or "").strip()):
+        registrar_evento(db, ip=ip, endpoint="/api/login", tipo="MFA_FALLIDO",
+                         motivo=f"Contraseña correcta pero código MFA inválido o ausente para '{usuario['usuario']}'",
+                         severidad="ALTA")
+        raise HTTPException(401, "Código de verificación (MFA) inválido o vencido")
+    return {"token": crear_token(usuario["usuario"], usuario["rol"]), **usuario, "mfa": config.MFA_ACTIVO}
+
+
+@router.post("/logout")
+def logout(db: Session = Depends(obtener_db), usuario: dict = Depends(usuario_actual)):
+    """Cierra la sesión revocando el token: aunque alguien lo hubiera copiado, ya no sirve."""
+    db.add(TokenRevocado(jti=usuario["jti"], fecha=ahora(), motivo=f"Cierre de sesión de {usuario['usuario']}"))
+    db.commit()
+    return {"sesion_cerrada": True}
 
 
 @router.get("/yo")

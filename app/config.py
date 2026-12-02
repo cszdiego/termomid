@@ -54,6 +54,9 @@ SENSOR_MASTER_KEY = _secreto("SENSOR_MASTER_KEY")      # de aquí se deriva la l
 OPERADOR_PASSWORD = _secreto("OPERADOR_PASSWORD")      # usuario "operador"
 SUPERVISOR_PASSWORD = _secreto("SUPERVISOR_PASSWORD")  # usuario "supervisor"
 DEMO_PASSWORD = _secreto("DEMO_PASSWORD")              # protege los controles de demostración
+MFA_SEMILLA = _secreto("MFA_SEMILLA")                  # de aquí se deriva el secreto TOTP de cada usuario
+# MFA (segundo factor con código de 6 dígitos). Solo se apaga para pruebas automáticas.
+MFA_ACTIVO = os.getenv("MFA_ACTIVO", "true").lower() == "true"
 
 # --- Simulación ---
 # Cuántos segundos reales dura un día simulado (240 s = 4 minutos).

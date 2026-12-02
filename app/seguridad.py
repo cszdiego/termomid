@@ -11,6 +11,7 @@ seguridad.py - Ciberseguridad de TermoMID.
 import base64
 import hashlib
 import hmac
+import secrets
 import time
 from datetime import timedelta
 
@@ -22,7 +23,7 @@ from sqlalchemy.orm import Session
 from app import config
 from app.database import ahora, obtener_db
 from app.llaves import llave_sensor
-from app.modelos import AlertaSiem, EventoSeguridad, Lectura, Sensor
+from app.modelos import AlertaSiem, EventoSeguridad, Lectura, Sensor, TokenRevocado
 
 # ================================================================ 1. BITÁCORA
 def obtener_ip(request: Request) -> str:
@@ -70,7 +71,7 @@ def registrar_evento(db: Session, *, ip: str, endpoint: str, tipo: str, motivo: 
 # condición (qué eventos), umbral (cuántos), ventana (en cuánto tiempo), agrupado por, severidad y acción.
 REGLA_INTRUSION = {
     "nombre": "R1 - Posible intrusión (fuerza bruta)",
-    "tipos": {"LOGIN_FALLIDO", "LLAVE_INCORRECTA", "SENSOR_DESCONOCIDO", "TOKEN_INVALIDO"},
+    "tipos": {"LOGIN_FALLIDO", "MFA_FALLIDO", "LLAVE_INCORRECTA", "SENSOR_DESCONOCIDO", "TOKEN_INVALIDO"},
     "agrupar_por": "ip",
     "umbral": 5,
     "ventana_seg": 60,
@@ -226,13 +227,47 @@ def _usuarios() -> dict:
 
 def verificar_credenciales(usuario: str, password: str) -> dict | None:
     """Devuelve {"usuario", "rol"} si son correctas. Compara en tiempo constante.
-    En producción: contraseñas guardadas con hash (Argon2/bcrypt) + MFA (código de app o llave física)."""
+    En producción las contraseñas se guardarían con hash (Argon2/bcrypt)."""
     datos = _usuarios().get(usuario)
     esperado = hashlib.sha256((datos["password"] if datos else "x").encode()).digest()
     recibido = hashlib.sha256(password.encode()).digest()
     if datos and hmac.compare_digest(esperado, recibido):
         return {"usuario": usuario, "rol": datos["rol"]}
     return None
+
+
+# ---------------- MFA: código TOTP de 6 dígitos (RFC 6238, como Google/Microsoft Authenticator)
+PASO_TOTP = 30  # el código cambia cada 30 segundos
+_ultimo_paso_usado: dict[str, int] = {}  # evita reusar el mismo código (anti-repetición)
+
+
+def secreto_totp(usuario: str) -> str:
+    """Secreto TOTP del usuario en Base32 (lo que se escribe en la app autenticadora).
+    Se deriva de MFA_SEMILLA, así no hay que guardar secretos por usuario en la base de datos."""
+    crudo = hmac.new(config.MFA_SEMILLA.encode(), f"totp:{usuario}".encode(), hashlib.sha1).digest()
+    return base64.b32encode(crudo).decode()  # 20 bytes -> 32 caracteres, sin relleno
+
+
+def codigo_totp(secreto_b32: str, paso: int) -> str:
+    """Algoritmo TOTP: HMAC-SHA1 del número de paso de 30 s, "truncado dinámico" y 6 dígitos."""
+    llave = base64.b32decode(secreto_b32)
+    resumen = hmac.new(llave, paso.to_bytes(8, "big"), hashlib.sha1).digest()
+    desplazamiento = resumen[-1] & 0x0F
+    numero = int.from_bytes(resumen[desplazamiento:desplazamiento + 4], "big") & 0x7FFFFFFF
+    return str(numero % 1_000_000).zfill(6)
+
+
+def codigo_mfa_valido(usuario: str, codigo: str | None) -> bool:
+    """Acepta el código actual y el de ±30 s (por diferencias de reloj). Un código ya usado no sirve otra vez."""
+    if not codigo or not codigo.isdigit() or len(codigo) != 6:
+        return False
+    secreto = secreto_totp(usuario)
+    paso_actual = int(time.time()) // PASO_TOTP
+    for paso in (paso_actual - 1, paso_actual, paso_actual + 1):
+        if hmac.compare_digest(codigo_totp(secreto, paso), codigo) and paso > _ultimo_paso_usado.get(usuario, -1):
+            _ultimo_paso_usado[usuario] = paso
+            return True
+    return False
 
 
 DURACION_TOKEN_SEG = 8 * 3600  # un turno de 8 horas
@@ -243,22 +278,23 @@ def _firmar(texto: str) -> str:
 
 
 def crear_token(usuario: str, rol: str) -> str:
-    """Token = datos en base64 + "." + firma HMAC. Si alguien cambia el rol, la firma ya no coincide."""
-    datos = f"{usuario}|{rol}|{int(time.time()) + DURACION_TOKEN_SEG}"
+    """Token = datos en base64 + "." + firma HMAC. Si alguien cambia el rol, la firma ya no coincide.
+    Cada token lleva un identificador único (jti) para poder revocarlo al cerrar sesión."""
+    datos = f"{usuario}|{rol}|{int(time.time()) + DURACION_TOKEN_SEG}|{secrets.token_hex(8)}"
     return base64.urlsafe_b64encode(datos.encode()).decode() + "." + _firmar(datos)
 
 
 def leer_token(token: str) -> dict | None:
-    """Valida firma y caducidad. Devuelve {"usuario", "rol"} o None."""
+    """Valida firma y caducidad. Devuelve {"usuario", "rol", "jti"} o None."""
     try:
         parte_datos, firma = token.split(".", 1)
         datos = base64.urlsafe_b64decode(parte_datos.encode()).decode()
         if not hmac.compare_digest(_firmar(datos), firma):
             return None
-        usuario, rol, vence = datos.split("|")
+        usuario, rol, vence, jti = datos.split("|")
         if int(vence) < time.time():
             return None
-        return {"usuario": usuario, "rol": rol}
+        return {"usuario": usuario, "rol": rol, "jti": jti}
     except Exception:
         return None
 
@@ -268,14 +304,18 @@ _bearer = HTTPBearer(auto_error=False)  # agrega el botón "Authorize" en /docs
 
 def usuario_actual(request: Request, cred: HTTPAuthorizationCredentials | None = Depends(_bearer),
                    db: Session = Depends(obtener_db)) -> dict:
-    """Dependencia: exige un token válido (cualquier rol)."""
+    """Dependencia: exige un token válido (cualquier rol).
+    Zero Trust: se verifica en CADA petición (firma, vigencia y que no esté revocado)."""
     if cred is None:
         raise HTTPException(401, "Falta iniciar sesión")
     usuario = leer_token(cred.credentials)
-    if usuario is None:
+    motivo = "Token alterado o vencido" if usuario is None else None
+    if usuario and db.get(TokenRevocado, usuario["jti"]) is not None:
+        motivo = "Token revocado (la sesión ya se había cerrado)"
+    if motivo:
         registrar_evento(db, ip=obtener_ip(request), endpoint=request.url.path, tipo="TOKEN_INVALIDO",
-                         motivo="Token alterado o vencido", severidad="MEDIA")
-        raise HTTPException(401, "Sesión inválida o vencida")
+                         motivo=motivo, severidad="MEDIA")
+        raise HTTPException(401, "Sesión inválida, vencida o cerrada")
     return usuario
 
 

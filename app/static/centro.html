@@ -24,10 +24,13 @@
     </select>
     <label for="login-password">Contraseña</label>
     <input id="login-password" type="password" required autocomplete="current-password">
+    <label for="login-codigo">Código de verificación (MFA)</label>
+    <input id="login-codigo" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"
+           placeholder="6 dígitos de tu app autenticadora" required>
     <div id="login-error" class="error oculto" role="alert"></div>
     <button class="btn btn-marca btn-grande" type="submit">Entrar</button>
-    <p class="nota">Cada intento fallido queda en la bitácora de seguridad (5 fallos en 60 s bloquean la IP).
-      En producción se pediría además un segundo factor (MFA).<br>
+    <p class="nota">Zero Trust: contraseña + código de 6 dígitos de Google/Microsoft Authenticator (MFA).
+      Cada intento fallido queda en la bitácora (5 fallos en 60 s bloquean la IP).<br>
       <a href="/ciudadano">Ir a la app ciudadana (pública) →</a></p>
   </form>
 </section>
@@ -196,6 +199,15 @@
         <div class="vacio"><b>Acceso restringido.</b><br>Solo el rol <b>supervisor</b> puede ver la bitácora de seguridad (principio de mínimo privilegio).<br>Este intento quedó registrado.</div>
       </div>
       <div id="seguridad-contenido">
+        <div class="tarjeta seccion-soar">
+          <div class="tarjeta-titulo"><h2>Controles Zero Trust</h2><span class="suave">nunca confíes, siempre verifica · evidencia de las últimas 24 h</span></div>
+          <div class="tabla-envoltura">
+            <table>
+              <thead><tr><th>Control</th><th>Cómo se aplica</th><th>Evidencia en vivo</th></tr></thead>
+              <tbody id="tabla-zero-trust"></tbody>
+            </table>
+          </div>
+        </div>
         <div class="tarjeta seccion-soar">
           <div class="tarjeta-titulo"><h2>Playbooks SOAR</h2><span class="suave">respuesta automática: el SIEM detecta, el SOAR contiene</span></div>
           <div id="lista-soar" class="lista-soar"></div>
